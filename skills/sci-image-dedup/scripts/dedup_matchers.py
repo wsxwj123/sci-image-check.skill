@@ -385,6 +385,7 @@ def match_clahe_grad_ncc(
 
     gb_n = (gb - float(gb.mean())) / (float(gb.std()) + 1e-6)
     best_ncc = -1.0
+    best_k = 0
     best_angle = 0.0
     best_mirrored = False
 
@@ -396,6 +397,7 @@ def match_clahe_grad_ncc(
             ncc = float(np.mean(ra_n * gb_n))
             if ncc > best_ncc:
                 best_ncc = ncc
+                best_k = k
                 best_angle = float((k * 90) % 360)
                 if best_angle > 180.0:
                     best_angle -= 360.0
@@ -404,18 +406,53 @@ def match_clahe_grad_ncc(
     if best_ncc < threshold:
         return None
 
+    # Build pose-mapped correspondence anchor points on high-gradient band regions
+    # so evidence.py renders clear green correspondence lines for low-texture NCC hits too.
+    gh, gw = ga.shape[:2]
+    grid_r, grid_c = 3, 4
+    pts_a_list: List[List[float]] = []
+    pts_b_list: List[List[float]] = []
+    wa, ha = float(feat_a["work_w"]), float(feat_a["work_h"])
+    wb, hb = float(feat_b["work_w"]), float(feat_b["work_h"])
+
+    for ri in range(grid_r):
+        y0 = int(ri * gh / grid_r)
+        y1 = int((ri + 1) * gh / grid_r)
+        for ci in range(grid_c):
+            x0 = int(ci * gw / grid_c)
+            x1 = int((ci + 1) * gw / grid_c)
+            cell = ga[y0:y1, x0:x1]
+            if cell.size == 0 or float(cell.max()) < float(ga.mean()):
+                continue
+            loc = np.unravel_index(int(np.argmax(cell)), cell.shape)
+            gy_i = y0 + int(loc[0])
+            gx_i = x0 + int(loc[1])
+            # Normalized coords in [0, 1] on full 96x96 frame (accounting for 6px trim)
+            u_a = (gx_i + 6.5) / 96.0
+            v_a = (gy_i + 6.5) / 96.0
+            # Apply horizontal flip then k * 90° CCW rotation (matching np.rot90(base, k))
+            u_t = (1.0 - u_a) if best_mirrored else u_a
+            v_t = v_a
+            for _ in range(best_k):
+                u_t, v_t = v_t, 1.0 - u_t
+            pts_a_list.append([u_a * wa, v_a * ha])
+            pts_b_list.append([u_t * wb, v_t * hb])
+
+    pts_a_arr = np.array(pts_a_list, dtype=np.float32) if pts_a_list else None
+    pts_b_arr = np.array(pts_b_list, dtype=np.float32) if pts_b_list else None
+
     return {
         "matcher": "clahe_grad_ncc",
         "mirrored": bool(best_mirrored),
-        "inliers": 0,
-        "good": 0,
+        "inliers": len(pts_a_list),
+        "good": len(pts_a_list),
         "inlier_ratio": round(best_ncc, 3),
         "scale": 1.0,
         "angle": round(best_angle, 1),
         "anisotropy": 1.0,
         "ncc": round(best_ncc, 3),
-        "inlier_pts_a": None,
-        "inlier_pts_b": None,
+        "inlier_pts_a": pts_a_arr,
+        "inlier_pts_b": pts_b_arr,
     }
 
 

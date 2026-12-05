@@ -476,7 +476,7 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
         <div class="btn-group" id="verdict-filters"></div>
         <div class="right-controls">
           <label class="toggle-label">
-            <input type="checkbox" id="chk-verified" />
+            <input type="checkbox" id="chk-verified" checked />
             仅看几何确证 / Copy-Move
           </label>
           <select id="sel-scope">
@@ -777,8 +777,15 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
 
   /* ================= TAB 2: SIMILARITY PAGER ================= */
   function renderPresets() {
+    const onlyVer = document.getElementById("chk-verified").checked;
+    const scope = document.getElementById("sel-scope").value;
     document.getElementById("preset-group").innerHTML = THRESHOLDS.map(t => {
-      const cnt = RECORDS.filter(r => r.score_pct >= t).length;
+      const cnt = RECORDS.filter(r => {
+        if (r.score_pct < t) return false;
+        if (onlyVer && !r.verified) return false;
+        if (scope !== "all" && r.scope !== scope) return false;
+        return true;
+      }).length;
       const act = state.threshold === t ? "active" : "";
       return `<button class="preset-btn ${act}" data-action="set-thr" data-thr="${t}">≥ ${t}% <span class="preset-cnt">${cnt}</span></button>`;
     }).join("");
@@ -1132,8 +1139,8 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
   document.getElementById("seg-show-label").addEventListener("change", applySegDisplay);
   document.getElementById("seg-only-alert").addEventListener("change", applySegDisplay);
   document.getElementById("sim-slider").addEventListener("input", (e) => setThreshold(Number(e.target.value)));
-  document.getElementById("chk-verified").addEventListener("change", () => { state.pairIdx = 0; renderDedup(); });
-  document.getElementById("sel-scope").addEventListener("change", () => { state.pairIdx = 0; renderDedup(); });
+  document.getElementById("chk-verified").addEventListener("change", () => { state.pairIdx = 0; renderPresets(); renderDedup(); });
+  document.getElementById("sel-scope").addEventListener("change", () => { state.pairIdx = 0; renderPresets(); renderDedup(); });
   document.getElementById("sel-sort").addEventListener("change", () => { state.pairIdx = 0; renderDedup(); });
   document.getElementById("lb-close-btn").addEventListener("click", closeLightbox);
 
