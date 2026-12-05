@@ -98,6 +98,132 @@ def _render_pdf_page_bgr(page, dpi: int):
     return _pixmap_to_bgr(pix)
 
 
+def _stitch_pdf_page_strips(
+    placed_imgs: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Detect and losslessly stitch PDF Strip-Tiled images (e.g. Word/AI horizontal bands)."""
+    import cv2
+    import numpy as np
+
+    if len(placed_imgs) <= 1:
+        return placed_imgs
+
+    # Union-Find over adjacent aligned strips on the same page
+    n = len(placed_imgs)
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    tol_pt = 2.5
+    for i in range(n):
+        ax0, ay0, ax1, ay1 = placed_imgs[i]["rect"]
+        for j in range(i + 1, n):
+            bx0, by0, bx1, by1 = placed_imgs[j]["rect"]
+            # Vertical stack of horizontal strips (same x0/x1, touching y boundary)
+            same_x = abs(ax0 - bx0) <= tol_pt and abs(ax1 - bx1) <= tol_pt
+            touch_y = abs(ay1 - by0) <= tol_pt or abs(by1 - ay0) <= tol_pt
+            # Horizontal stack of vertical strips (same y0/y1, touching x boundary)
+            same_y = abs(ay0 - by0) <= tol_pt and abs(ay1 - by1) <= tol_pt
+            touch_x = abs(ax1 - bx0) <= tol_pt or abs(bx1 - ax0) <= tol_pt
+            if (same_x and touch_y) or (same_y and touch_x):
+                union(i, j)
+
+    groups: Dict[int, List[Dict[str, Any]]] = {}
+    for idx, item in enumerate(placed_imgs):
+        groups.setdefault(find(idx), []).append(item)
+
+    stitched_out: List[Dict[str, Any]] = []
+    # Sort groups in reading order (top-to-bottom, left-to-right)
+    ordered_groups = sorted(
+        groups.values(),
+        key=lambda g: (min(it["rect"][1] for it in g), min(it["rect"][0] for it in g)),
+    )
+
+    for grp in ordered_groups:
+        if len(grp) == 1:
+            stitched_out.append(grp[0])
+            continue
+
+        # Determine if purely vertical stack or horizontal stack or 2D grid
+        xs0 = [it["rect"][0] for it in grp]
+        ys0 = [it["rect"][1] for it in grp]
+        x_span_var = max(xs0) - min(xs0)
+        y_span_var = max(ys0) - min(ys0)
+
+        if x_span_var <= tol_pt * 2:
+            # Vertical stack of horizontal strips
+            grp.sort(key=lambda it: it["rect"][1])
+            target_w = max(it["bgr"].shape[1] for it in grp)
+            aligned = []
+            for it in grp:
+                im = it["bgr"]
+                if im.shape[1] != target_w:
+                    im = cv2.resize(im, (target_w, im.shape[0]), interpolation=cv2.INTER_LINEAR)
+                aligned.append(im)
+            merged_bgr = np.vstack(aligned)
+        elif y_span_var <= tol_pt * 2:
+            # Horizontal stack of vertical strips
+            grp.sort(key=lambda it: it["rect"][0])
+            target_h = max(it["bgr"].shape[0] for it in grp)
+            aligned = []
+            for it in grp:
+                im = it["bgr"]
+                if im.shape[0] != target_h:
+                    im = cv2.resize(im, (im.shape[1], target_h), interpolation=cv2.INTER_LINEAR)
+                aligned.append(im)
+            merged_bgr = np.hstack(aligned)
+        else:
+            # General 2D tile assembly onto unified canvas proportional to PDF points
+            min_x = min(it["rect"][0] for it in grp)
+            min_y = min(it["rect"][1] for it in grp)
+            max_x = max(it["rect"][2] for it in grp)
+            max_y = max(it["rect"][3] for it in grp)
+            scales = [
+                it["bgr"].shape[1] / max(1.0, it["rect"][2] - it["rect"][0]) for it in grp
+            ]
+            px_per_pt = float(np.median(scales))
+            cw = max(1, int(round((max_x - min_x) * px_per_pt)))
+            ch = max(1, int(round((max_y - min_y) * px_per_pt)))
+            merged_bgr = np.full((ch, cw, 3), 255, dtype=np.uint8)
+            for it in grp:
+                rx0 = max(0, int(round((it["rect"][0] - min_x) * px_per_pt)))
+                ry0 = max(0, int(round((it["rect"][1] - min_y) * px_per_pt)))
+                rx1 = min(cw, int(round((it["rect"][2] - min_x) * px_per_pt)))
+                ry1 = min(ch, int(round((it["rect"][3] - min_y) * px_per_pt)))
+                tw, th = max(1, rx1 - rx0), max(1, ry1 - ry0)
+                tile = cv2.resize(it["bgr"], (tw, th), interpolation=cv2.INTER_LINEAR)
+                merged_bgr[ry0 : ry0 + th, rx0 : rx0 + tw] = tile
+
+        first = grp[0]
+        stitched_out.append(
+            {
+                "bgr": merged_bgr,
+                "rect": (
+                    min(it["rect"][0] for it in grp),
+                    min(it["rect"][1] for it in grp),
+                    max(it["rect"][2] for it in grp),
+                    max(it["rect"][3] for it in grp),
+                ),
+                "source_file": first["source_file"],
+                "source_type": "pdf_embedded",
+                "page": first["page"],
+                "xref": first["xref"],
+                "stitched_count": len(grp),
+            }
+        )
+
+    return stitched_out
+
+
 def _extract_pdf_with_fitz(
     pdf_path: Path, pdf_mode: str, dpi: int, min_size: int
 ) -> List[Dict[str, Any]]:
@@ -117,13 +243,29 @@ def _extract_pdf_with_fitz(
             page_items: List[Dict[str, Any]] = []
 
             if pdf_mode in {"auto", "embedded"}:
-                imgs = page.get_images(full=True)
-                emb_idx = 0
-                for info in imgs:
-                    xref = int(info[0])
-                    smask = int(info[1]) if len(info) > 1 else 0
-                    if xref in seen_xrefs:
+                smask_map = {int(info[0]): (int(info[1]) if len(info) > 1 else 0) for info in page.get_images(full=True)}
+                placed_infos = page.get_image_info(xrefs=True)
+                raw_placed: List[Dict[str, Any]] = []
+                page_seen_rects: set[tuple[int, int, int, int, int]] = set()
+
+                for pinfo in placed_infos:
+                    xref = int(pinfo.get("xref", 0))
+                    if xref <= 0:
                         continue
+                    bbox = pinfo.get("bbox")
+                    if not bbox or len(bbox) != 4:
+                        continue
+                    rect_key = (
+                        xref,
+                        int(round(bbox[0])),
+                        int(round(bbox[1])),
+                        int(round(bbox[2])),
+                        int(round(bbox[3])),
+                    )
+                    if rect_key in page_seen_rects:
+                        continue
+                    page_seen_rects.add(rect_key)
+                    smask = smask_map.get(xref, 0)
                     try:
                         base_pix = fitz.Pixmap(doc, xref)
                         if smask > 0:
@@ -132,23 +274,47 @@ def _extract_pdf_with_fitz(
                                 if base_pix.colorspace is None or base_pix.n - base_pix.alpha != 3:
                                     base_pix = fitz.Pixmap(fitz.csRGB, base_pix)
                                 base_pix = fitz.Pixmap(base_pix, mask_pix)
-                        if min(base_pix.width, base_pix.height) < min_size:
+                        # Allow narrow strips (>= 32 px) before stitching; filter small non-stitched after
+                        if min(base_pix.width, base_pix.height) < min(32, min_size):
                             continue
                         bgr = _pixmap_to_bgr(base_pix)
-                        seen_xrefs.add(xref)
-                        emb_idx += 1
-                        page_items.append(
+                        raw_placed.append(
                             {
                                 "bgr": bgr,
-                                "title": f"{pdf_path.name} · p{page_num:02d}_emb{emb_idx:02d}",
+                                "rect": (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
                                 "source_file": pdf_path.name,
                                 "source_type": "pdf_embedded",
                                 "page": page_num,
                                 "xref": xref,
+                                "stitched_count": 1,
                             }
                         )
                     except Exception:
                         continue
+
+                stitched = _stitch_pdf_page_strips(raw_placed)
+                emb_idx = 0
+                for st in stitched:
+                    bgr = st["bgr"]
+                    if min(bgr.shape[0], bgr.shape[1]) < min_size:
+                        continue
+                    # Cross-page dedup only for single non-stitched xrefs
+                    if st.get("stitched_count", 1) == 1:
+                        if st["xref"] in seen_xrefs:
+                            continue
+                        seen_xrefs.add(st["xref"])
+                    emb_idx += 1
+                    suffix = f"p{page_num:02d}_fig{emb_idx:02d}" if st.get("stitched_count", 1) > 1 else f"p{page_num:02d}_emb{emb_idx:02d}"
+                    page_items.append(
+                        {
+                            "bgr": bgr,
+                            "title": f"{pdf_path.name} · {suffix}",
+                            "source_file": pdf_path.name,
+                            "source_type": "pdf_embedded",
+                            "page": page_num,
+                            "xref": st["xref"],
+                        }
+                    )
 
             if pdf_mode == "render" or (pdf_mode == "auto" and not page_items):
                 bgr = _render_pdf_page_bgr(page, dpi=dpi)

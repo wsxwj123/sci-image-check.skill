@@ -395,11 +395,205 @@ def _locate_seam_between(
     return int(best_p), int(best_p)
 
 
+def _tighten_white_roi(gray, x1: int, y1: int, x2: int, y2: int, white_thr: int = 238) -> Optional[List[int]]:
+    import numpy as np
+
+    sub = gray[y1:y2, x1:x2]
+    if sub.size == 0:
+        return None
+    non_w = sub <= white_thr
+    row_has = np.mean(non_w, axis=1) > 0.015
+    col_has = np.mean(non_w, axis=0) > 0.015
+    ys = np.where(row_has)[0]
+    xs = np.where(col_has)[0]
+    if len(ys) == 0 or len(xs) == 0:
+        return None
+    return [int(x1 + xs[0]), int(y1 + ys[0]), int(x1 + xs[-1] + 1), int(y1 + ys[-1] + 1)]
+
+
+def _find_white_gutter_runs(is_white_1d, min_gap: int = 2) -> List[Tuple[int, int]]:
+    runs: List[Tuple[int, int]] = []
+    n = len(is_white_1d)
+    i = 0
+    while i < n:
+        if is_white_1d[i]:
+            j = i
+            while j < n and is_white_1d[j]:
+                j += 1
+            if (j - i) >= min_gap and i > 0 and j < n:
+                runs.append((i, j))
+            i = j
+        else:
+            i += 1
+    return runs
+
+
+def _discover_cv_white_gutter_blocks(gray, min_side: int = 28) -> List[List[int]]:
+    """Deterministic recursive white-gutter XY-cut to locate exact 0px-error solid sub-images."""
+    import cv2
+    import numpy as np
+
+    H, W = gray.shape[:2]
+    root = _tighten_white_roi(gray, 0, 0, W, H)
+    if root is None:
+        return []
+
+    leaves: List[List[int]] = []
+    stack: List[Tuple[List[int], int]] = [(root, 0)]
+
+    while stack:
+        box, depth = stack.pop()
+        x1, y1, x2, y2 = box
+        bw, bh = x2 - x1, y2 - y1
+        if bw < min_side or bh < min_side:
+            continue
+        if depth >= 14:
+            leaves.append(box)
+            continue
+
+        sub = gray[y1:y2, x1:x2]
+        # Require >= 97.5% white pixels across full span to count as a clean gutter
+        row_white = np.mean(sub > 238, axis=1) >= 0.975
+        col_white = np.mean(sub > 238, axis=0) >= 0.975
+
+        h_runs = _find_white_gutter_runs(row_white, min_gap=2)
+        v_runs = _find_white_gutter_runs(col_white, min_gap=2)
+
+        best_split = None
+        best_score = -1.0
+        for rs, re_ in h_runs:
+            if rs >= min_side and (bh - re_) >= min_side:
+                sc = float(re_ - rs)
+                if sc > best_score:
+                    best_score = sc
+                    best_split = ("h", rs, re_)
+        for cs, ce in v_runs:
+            if cs >= min_side and (bw - ce) >= min_side:
+                sc = float(ce - cs)
+                if sc > best_score:
+                    best_score = sc
+                    best_split = ("v", cs, ce)
+
+        if best_split is None:
+            leaves.append(box)
+            continue
+
+        axis, s0, s1 = best_split
+        if axis == "h":
+            c1 = _tighten_white_roi(gray, x1, y1, x2, y1 + s0)
+            c2 = _tighten_white_roi(gray, x1, y1 + s1, x2, y2)
+        else:
+            c1 = _tighten_white_roi(gray, x1, y1, x1 + s0, y2)
+            c2 = _tighten_white_roi(gray, x1 + s1, y1, x2, y2)
+        if c1 is not None:
+            stack.append((c1, depth + 1))
+        if c2 is not None:
+            stack.append((c2, depth + 1))
+
+    # Keep only genuine image-like blocks (exclude isolated text lines & sparse labels)
+    valid: List[List[int]] = []
+    for x1, y1, x2, y2 in leaves:
+        bw, bh = x2 - x1, y2 - y1
+        if bw < min_side or bh < min_side or bw * bh < 1800:
+            continue
+        sub = gray[y1:y2, x1:x2]
+        non_white = (sub < 238).astype(np.uint8)
+        nw_ratio = float(non_white.mean())
+        if nw_ratio < 0.14:
+            continue
+        # Connected component check: text lines fragment into tiny strokes; real images/WB have coherent mass
+        num_l, _, stats, _ = cv2.connectedComponentsWithStats(non_white, connectivity=8)
+        max_cc_area = int(stats[1:, cv2.CC_STAT_AREA].max()) if num_l > 1 else 0
+        if (max_cc_area / float(bw * bh)) < 0.08 and nw_ratio < 0.35:
+            continue
+        valid.append([int(x1), int(y1), int(x2), int(y2)])
+    return valid
+
+
+def _anchor_boxes_to_cv_blocks(
+    gray,
+    boxes: List[List[int]],
+    black_locked: List[bool],
+    white_protected: List[bool],
+    cv_blocks: List[List[int]],
+) -> List[bool]:
+    """One-to-one snap VLM rough boxes onto exact CV white-gutter blocks (tolerates +-80px drift)."""
+    import math
+
+    n = len(boxes)
+    anchored = [False] * n
+    if not cv_blocks or n == 0:
+        return anchored
+
+    # Exclude mega CV blocks that contain >=2 distinct VLM boxes (tight zero-gap grids)
+    multi_unit_cv: set[int] = set()
+    for ci, cb in enumerate(cv_blocks):
+        cx1, cy1, cx2, cy2 = cb
+        inside_cnt = 0
+        for i in range(n):
+            vx1, vy1, vx2, vy2 = boxes[i]
+            va = float(max(1, (vx2 - vx1) * (vy2 - vy1)))
+            ix1, iy1 = max(vx1, cx1), max(vy1, cy1)
+            ix2, iy2 = min(vx2, cx2), min(vy2, cy2)
+            inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+            if (inter / va) >= 0.55:
+                inside_cnt += 1
+        if inside_cnt >= 2:
+            multi_unit_cv.add(ci)
+
+    # Score candidate (vlm_idx, cv_idx) pairs with size/aspect compatibility guard
+    cands: List[Tuple[float, int, int]] = []
+    for i in range(n):
+        if black_locked[i] or white_protected[i]:
+            continue
+        vx1, vy1, vx2, vy2 = boxes[i]
+        vw, vh = max(1, vx2 - vx1), max(1, vy2 - vy1)
+        va = float(vw * vh)
+        vcx, vcy = (vx1 + vx2) * 0.5, (vy1 + vy2) * 0.5
+        v_ar = vw / float(vh)
+
+        for ci, cb in enumerate(cv_blocks):
+            if ci in multi_unit_cv:
+                continue
+            cx1, cy1, cx2, cy2 = cb
+            cw, ch = max(1, cx2 - cx1), max(1, cy2 - cy1)
+            ca = float(cw * ch)
+            c_ar = cw / float(ch)
+
+            area_ratio = min(va, ca) / max(va, ca)
+            ar_ratio = max(v_ar / c_ar, c_ar / v_ar)
+            if area_ratio < 0.35 or ar_ratio > 2.15:
+                continue
+
+            ov_iou = _iou(boxes[i], cb)
+            ccx, ccy = (cx1 + cx2) * 0.5, (cy1 + cy2) * 0.5
+            diag = math.hypot(max(vw, cw), max(vh, ch))
+            dist_norm = math.hypot(vcx - ccx, vcy - ccy) / max(1.0, diag)
+            if ov_iou < 0.22 and dist_norm > 0.52:
+                continue
+
+            score = 0.65 * ov_iou + 0.35 * max(0.0, 1.0 - dist_norm)
+            cands.append((score, i, ci))
+
+    cands.sort(key=lambda x: x[0], reverse=True)
+    used_v: set[int] = set()
+    used_c: set[int] = set()
+    for sc, i, ci in cands:
+        if i in used_v or ci in used_c:
+            continue
+        used_v.add(i)
+        used_c.add(ci)
+        boxes[i] = list(cv_blocks[ci])
+        anchored[i] = True
+
+    return anchored
+
+
 def _snap_figure_boxes(
     bgr,
     raw_items: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Apply full 3-level snapping on all boxes of a single figure."""
+    """Apply CV white-gutter block anchoring + full 3-level zero-gap snapping on all boxes."""
     import cv2
     import numpy as np
 
@@ -415,6 +609,24 @@ def _snap_figure_boxes(
     zero_gap_sets: List[set[str]] = [set() for _ in range(n)]
     white_protected = [False] * n
     black_locked = [False] * n
+
+    # Pre-check black frames & white sparse subplots before CV anchoring
+    white_sparse_mods = {"in_vivo", "brightfield", "other"}
+    for i in range(n):
+        b = boxes[i]
+        mod_i = str(raw_items[i].get("modality") or "other").lower()
+        locked, snapped_b = _detect_black_frame_edges(gray, b)
+        if locked:
+            black_locked[i] = True
+            boxes[i] = snapped_b
+            continue
+        crop_g = gray[b[1] : b[3], b[0] : b[2]]
+        if mod_i in white_sparse_mods and crop_g.size > 0 and float(np.mean(crop_g > 240)) > 0.60:
+            white_protected[i] = True
+
+    # Step 0: Deterministic CV white-gutter block discovery & 1-to-1 anchoring
+    cv_blocks = _discover_cv_white_gutter_blocks(gray, min_side=28)
+    cv_anchored = _anchor_boxes_to_cv_blocks(gray, boxes, black_locked, white_protected, cv_blocks)
 
     # Identify tight neighbor pairs (gap < 22 px, orthogonal overlap >= 0.50)
     h_pairs: List[Tuple[int, int]] = []  # i left of j
@@ -447,30 +659,19 @@ def _snap_figure_boxes(
                     zero_gap_sets[j].add("bottom")
                     zero_gap_sets[i].add("top")
 
-    # Step A: Black frame locking, white sparse protection, and free outer edge snapping
+    # Step A: Free outer edge snapping for boxes not already locked by black_frame / white_protected / cv_anchored
     for i in range(n):
-        b = boxes[i]
-        locked, snapped_b = _detect_black_frame_edges(gray, b)
-        if locked:
-            black_locked[i] = True
-            boxes[i] = snapped_b
+        if black_locked[i] or white_protected[i] or cv_anchored[i]:
             continue
-
-        crop_g = gray[b[1] : b[3], b[0] : b[2]]
-        if crop_g.size > 0 and float(np.mean(crop_g > 240)) > 0.60:
-            white_protected[i] = True
-            # Do NOT shrink free outer edges of white sparse subplots
-            continue
-
         for side_idx, side_name in enumerate(("left", "top", "right", "bottom")):
             if side_name in zero_gap_sets[i]:
                 continue
             boxes[i][side_idx] = _snap_free_edge_general(gray, lab, boxes[i], side_name)
 
-    # Step B: Internal tight seams (Level 1 + Level 2)
+    # Step B: Internal tight seams (Level 1 + Level 2) — skip pairs where both are already cv_anchored or black_locked
     v_seams: List[Tuple[int, int, int, int]] = []  # (i, j, end_i, start_j)
     for i, j in h_pairs:
-        if black_locked[i] and black_locked[j]:
+        if (black_locked[i] and black_locked[j]) or (cv_anchored[i] and cv_anchored[j]):
             continue
         mid = int(round((boxes[i][2] + boxes[j][0]) * 0.5))
         s1 = max(boxes[i][1], boxes[j][1])
@@ -480,7 +681,7 @@ def _snap_figure_boxes(
 
     h_seams: List[Tuple[int, int, int, int]] = []
     for i, j in v_pairs:
-        if black_locked[i] and black_locked[j]:
+        if (black_locked[i] and black_locked[j]) or (cv_anchored[i] and cv_anchored[j]):
             continue
         mid = int(round((boxes[i][3] + boxes[j][1]) * 0.5))
         s1 = max(boxes[i][0], boxes[j][0])
@@ -567,6 +768,7 @@ def _snap_figure_boxes(
                 "snap_info": {
                     "white_protected": bool(white_protected[i]),
                     "black_frame_locked": bool(black_locked[i]),
+                    "cv_gutter_anchored": bool(cv_anchored[i]),
                     "zero_gap_edges": sorted(zero_gap_sets[i]),
                 },
             }
