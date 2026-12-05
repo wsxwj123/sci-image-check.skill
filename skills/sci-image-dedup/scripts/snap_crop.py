@@ -37,6 +37,108 @@ def _iou(a: List[int], b: List[int]) -> float:
     return inter / float(aa + ab - inter)
 
 
+def _iom(a: List[int], b: List[int]) -> float:
+    """Intersection over Minimum area: detects nested/contained boxes even when IoU is small."""
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0:
+        return 0.0
+    aa = max(1, (a[2] - a[0]) * (a[3] - a[1]))
+    ab = max(1, (b[2] - b[0]) * (b[3] - b[1]))
+    return inter / float(min(aa, ab))
+
+
+def _dedup_nested_boxes(
+    items: List[Dict[str, Any]],
+    box_key: str,
+    nms_iou: float = 0.65,
+    iom_thr: float = 0.80,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Deduplicate overlapping & nested boxes with bidirectional Subdivision guard:
+    - If a big box encloses >=2 mutually disjoint smaller boxes (composite container), drop the big box.
+    - Otherwise (e.g., cross-panel truncated fragment inside a complete unit), keep the big box and drop the fragment.
+    """
+    if len(items) <= 1:
+        return list(items), 0
+
+    ordered = sorted(
+        items,
+        key=lambda it: (it[box_key][2] - it[box_key][0]) * (it[box_key][3] - it[box_key][1]),
+        reverse=True,
+    )
+    n = len(ordered)
+    areas = [
+        max(1, (it[box_key][2] - it[box_key][0]) * (it[box_key][3] - it[box_key][1]))
+        for it in ordered
+    ]
+
+    # Pass 1: Identify composite mega-boxes that strictly wrap >=2 mutually disjoint sub-units
+    drop_container = [False] * n
+    for i in range(n):
+        bi = ordered[i][box_key]
+        ai = areas[i]
+        children: List[int] = []
+        for j in range(i + 1, n):
+            if areas[j] >= ai * 0.92:
+                continue
+            if _iom(bi, ordered[j][box_key]) >= iom_thr:
+                children.append(j)
+        if len(children) < 2:
+            continue
+        # Greedily select mutually disjoint children (largest first)
+        disjoint: List[int] = []
+        for j in children:
+            bj = ordered[j][box_key]
+            if all(
+                _iou(bj, ordered[d][box_key]) < 0.20 and _iom(bj, ordered[d][box_key]) < 0.30
+                for d in disjoint
+            ):
+                disjoint.append(j)
+        cov = sum(areas[d] for d in disjoint) / float(ai)
+        if len(disjoint) >= 3 or (len(disjoint) >= 2 and cov >= 0.35):
+            drop_container[i] = True
+
+    # Pass 2: Standard IoU + IoM suppression (keep larger valid box first)
+    # Distinguish cross-panel truncated fragments / large duplicates from legitimate small same-panel insets
+    def _is_nested_duplicate(small_it: Dict[str, Any], big_it: Dict[str, Any]) -> bool:
+        sb, bb = small_it[box_key], big_it[box_key]
+        if _iou(sb, bb) >= nms_iou:
+            return True
+        if _iom(sb, bb) < iom_thr:
+            return False
+        # Cross-panel containment is almost always EMBO overlap truncation (e.g. half-cut unit)
+        if small_it.get("panel_id") != big_it.get("panel_id"):
+            return True
+        sa = max(1, (sb[2] - sb[0]) * (sb[3] - sb[1]))
+        ba = max(1, (bb[2] - bb[0]) * (bb[3] - bb[1]))
+        if (sa / float(ba)) >= 0.25:
+            return True
+        # Same-panel small box flush with >=2 borders of the enclosing box is a truncated fragment, not an inset
+        tol = max(10, int(0.06 * min(bb[2] - bb[0], bb[3] - bb[1])))
+        flush_sides = sum([
+            abs(sb[0] - bb[0]) <= tol,
+            abs(sb[1] - bb[1]) <= tol,
+            abs(sb[2] - bb[2]) <= tol,
+            abs(sb[3] - bb[3]) <= tol,
+        ])
+        return flush_sides >= 2
+
+    kept: List[Dict[str, Any]] = []
+    skipped = 0
+    for i, it in enumerate(ordered):
+        if drop_container[i]:
+            skipped += 1
+            continue
+        if any(_is_nested_duplicate(it, k) for k in kept):
+            skipped += 1
+            continue
+        kept.append(it)
+
+    return kept, skipped
+
+
 def _overlap_1d(a1: int, a2: int, b1: int, b2: int) -> float:
     inter = max(0, min(a2, b2) - max(a1, b1))
     denom = max(1, min(a2 - a1, b2 - b1))
@@ -60,10 +162,205 @@ def _is_blank_crop(crop_bgr) -> bool:
     return False
 
 
+def _trim_frame_header_bar(gray, box: List[int], min_side: int = 60) -> List[int]:
+    """Strip a thin top/bottom table header bar (e.g. 'G4' above a full-width divider line) inside a framed plot."""
+    import numpy as np
+
+    x1, y1, x2, y2 = [int(v) for v in box]
+    for _ in range(2):
+        ih, iw = y2 - y1, x2 - x1
+        if ih < min_side + 16 or iw < min_side:
+            break
+        in_strip = gray[y1:y2, max(0, x1 + 4) : max(x1 + 5, x2 - 4)]
+        if in_strip.size == 0:
+            break
+        row_dark = np.mean(in_strip < 224, axis=1)
+        trimmed = False
+
+        # Top header divider within top 12px..22%
+        top_hi = min(ih - min_side, int(ih * 0.22))
+        if top_hi >= 12:
+            cand_rs = [r for r in range(12, top_hi + 1) if float(row_dark[r]) >= 0.85]
+            if cand_rs:
+                r_cut = cand_rs[-1]
+                hdr = gray[y1 + 2 : y1 + r_cut - 1, x1 + 3 : x2 - 3]
+                if hdr.size > 0 and float(np.mean(hdr > 235)) > 0.72:
+                    y1 = y1 + r_cut
+                    trimmed = True
+
+        # Bottom footer divider within bottom 12px..22%
+        if not trimmed:
+            bot_lo = max(min_side, ih - int(ih * 0.22))
+            if bot_lo <= ih - 12:
+                cand_rs = [r for r in range(bot_lo, ih - 11) if float(row_dark[r]) >= 0.85]
+                if cand_rs:
+                    r_cut = cand_rs[0]
+                    ftr = gray[y1 + r_cut + 2 : y2 - 2, x1 + 3 : x2 - 3]
+                    if ftr.size > 0 and float(np.mean(ftr > 235)) > 0.72:
+                        y2 = y1 + r_cut + 1
+                        trimmed = True
+
+        if not trimmed:
+            break
+    return [x1, y1, x2, y2]
+
+
+def _discover_cv_framed_boxes(gray, min_side: int = 60) -> List[List[int]]:
+    """Globally detect axis-aligned rectangular frames (black or light-gray thin borders, gray < 224)
+    so framed flow cytometry / scatter plots snap with 0px error even under +-80px VLM drift.
+    """
+    import cv2
+    import numpy as np
+
+    H, W = gray.shape[:2]
+    if H < min_side or W < min_side:
+        return []
+
+    mask = (gray < 222).astype(np.uint8)
+    klen = max(40, min_side // 2)
+    h_closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 1)))
+    v_closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 5)))
+    h_lines = cv2.morphologyEx(h_closed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (klen, 1)))
+    v_lines = cv2.morphologyEx(v_closed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, klen)))
+    grid = cv2.bitwise_or(h_lines, v_lines)
+    grid_d = cv2.dilate(grid, np.ones((3, 3), np.uint8), iterations=1)
+
+    cands: List[List[int]] = []
+
+    # Method 1: Enclosed interior components (handles shared-border grids & touching frames)
+    inv = (grid_d == 0).astype(np.uint8)
+    num_l, _, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
+    for lbl in range(1, num_l):
+        x, y, w, h, area = [int(v) for v in stats[lbl]]
+        if w < min_side - 4 or h < min_side - 4:
+            continue
+        if x <= 1 or y <= 1 or x + w >= W - 1 or y + h >= H - 1:
+            continue
+        if area / float(w * h) < 0.88:
+            continue
+        cands.append([max(0, x - 2), max(0, y - 2), min(W, x + w + 2), min(H, y + h + 2)])
+
+    # Method 2: Contour bounding boxes (handles frames with internal gating rectangles / quadrant crosses)
+    contours, _ = cv2.findContours(grid_d, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    for cnt in contours:
+        x, y, w, h = cv2.boundingRect(cnt)
+        if w < min_side or h < min_side:
+            continue
+        if w > W * 0.96 and h > H * 0.96:
+            continue
+        cands.append([int(x), int(y), int(x + w), int(y + h)])
+
+    verified: List[List[int]] = []
+    for bx1, by1, bx2, by2 in cands:
+        bw, bh = bx2 - bx1, by2 - by1
+        if bw < min_side or bh < min_side:
+            continue
+
+        def _best_h(yc: int) -> Tuple[int, float]:
+            lo, hi = max(0, yc - 4), min(H - 1, yc + 4)
+            ix1, ix2 = max(0, bx1 + 4), min(W, bx2 - 4)
+            if ix2 <= ix1:
+                return yc, 0.0
+            covs = np.mean(gray[lo : hi + 1, ix1:ix2] < 224, axis=1)
+            bi = int(np.argmax(covs))
+            return lo + bi, float(covs[bi])
+
+        def _best_v(xc: int) -> Tuple[int, float]:
+            lo, hi = max(0, xc - 4), min(W - 1, xc + 4)
+            iy1, iy2 = max(0, by1 + 4), min(H, by2 - 4)
+            if iy2 <= iy1:
+                return xc, 0.0
+            covs = np.mean(gray[iy1:iy2, lo : hi + 1] < 224, axis=0)
+            bi = int(np.argmax(covs))
+            return lo + bi, float(covs[bi])
+
+        ny1, tc = _best_h(by1)
+        ny2_l, bc = _best_h(by2 - 1)
+        nx1, lc = _best_v(bx1)
+        nx2_l, rc = _best_v(bx2 - 1)
+        nx2, ny2 = nx2_l + 1, ny2_l + 1
+        if min(tc, bc, lc, rc) < 0.82:
+            continue
+        if (nx2 - nx1) < min_side or (ny2 - ny1) < min_side:
+            continue
+        inner = gray[ny1 + 3 : ny2 - 3, nx1 + 3 : nx2 - 3]
+        if inner.size == 0 or float(np.mean(inner > 235)) < 0.35:
+            continue
+        trimmed = _trim_frame_header_bar(gray, [int(nx1), int(ny1), int(nx2), int(ny2)], min_side=min_side)
+        verified.append(trimmed)
+
+    verified.sort(key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
+    uniq: List[List[int]] = []
+    for b in verified:
+        if any(_iou(b, k) >= 0.88 for k in uniq):
+            continue
+        uniq.append(b)
+    return uniq
+
+
+def _anchor_boxes_to_framed_blocks(
+    boxes: List[List[int]],
+    framed_blocks: List[List[int]],
+) -> List[bool]:
+    """One-to-one snap VLM boxes onto globally discovered rectangular plot frames (tolerates +-80px drift)."""
+    import math
+
+    n = len(boxes)
+    locked = [False] * n
+    if not framed_blocks or n == 0:
+        return locked
+
+    cands: List[Tuple[float, int, int]] = []
+    for i in range(n):
+        vx1, vy1, vx2, vy2 = boxes[i]
+        vw, vh = max(1, vx2 - vx1), max(1, vy2 - vy1)
+        va = float(vw * vh)
+        vcx, vcy = (vx1 + vx2) * 0.5, (vy1 + vy2) * 0.5
+        v_ar = vw / float(vh)
+
+        for fi, fb in enumerate(framed_blocks):
+            fx1, fy1, fx2, fy2 = fb
+            fw, fh = max(1, fx2 - fx1), max(1, fy2 - fy1)
+            fa = float(fw * fh)
+            f_ar = fw / float(fh)
+
+            area_ratio = min(va, fa) / max(va, fa)
+            ar_ratio = max(v_ar / f_ar, f_ar / v_ar)
+            if area_ratio < 0.40 or ar_ratio > 1.95:
+                continue
+
+            ov_iou = _iou(boxes[i], fb)
+            fcx, fcy = (fx1 + fx2) * 0.5, (fy1 + fy2) * 0.5
+            diag = math.hypot(max(vw, fw), max(vh, fh))
+            dist_norm = math.hypot(vcx - fcx, vcy - fcy) / max(1.0, diag)
+            if ov_iou < 0.25 and dist_norm > 0.45:
+                continue
+
+            score = 0.70 * ov_iou + 0.30 * max(0.0, 1.0 - dist_norm)
+            cands.append((score, i, fi))
+
+    cands.sort(key=lambda x: x[0], reverse=True)
+    used_v: set[int] = set()
+    used_f: List[List[int]] = []
+    for _, i, fi in cands:
+        if i in used_v:
+            continue
+        fb = framed_blocks[fi]
+        # Avoid assigning an inner quadrant/gating sub-frame if its parent frame was already claimed (or vice versa)
+        if any(_iom(fb, uf) >= 0.80 for uf in used_f):
+            continue
+        used_v.add(i)
+        used_f.append(fb)
+        boxes[i] = list(fb)
+        locked[i] = True
+
+    return locked
+
+
 def _detect_black_frame_edges(
-    gray, box: List[int], search_pad: int = 14
+    gray, box: List[int], search_pad: int = 22
 ) -> Tuple[bool, List[int]]:
-    """Lock onto full-length (>72%) black border lines for white-background framed plots."""
+    """Lock onto full-length (>72%) dark or light-gray border lines for white-background framed plots."""
     import numpy as np
 
     H, W = gray.shape[:2]
@@ -77,8 +374,8 @@ def _detect_black_frame_edges(
     if white_ratio <= 0.35:
         return False, box
 
-    dark_thr = 155
-    min_cov = 0.72
+    dark_thr = 212
+    min_cov = 0.74
     found_edges: Dict[str, int] = {}
 
     # Top edge
@@ -125,7 +422,8 @@ def _detect_black_frame_edges(
         nx2 = found_edges.get("right", x2)
         ny2 = found_edges.get("bottom", y2)
         if nx2 - nx1 >= 20 and ny2 - ny1 >= 20:
-            return True, [int(nx1), int(ny1), int(nx2), int(ny2)]
+            snapped = _trim_frame_header_bar(gray, [int(nx1), int(ny1), int(nx2), int(ny2)], min_side=24)
+            return True, snapped
     return False, box
 
 
@@ -349,7 +647,7 @@ def _locate_seam_between(
         valid.sort(key=lambda r: abs((r[0] + r[1]) * 0.5 - mid))
         return valid[0]
 
-    w_run = _pick_nearest_run(white_lines, max_width=14)
+    w_run = _pick_nearest_run(white_lines, max_width=28)
     if w_run is not None:
         return int(w_run[0]), int(w_run[1] + 1)
 
@@ -452,12 +750,23 @@ def _discover_cv_white_gutter_blocks(gray, min_side: int = 28) -> List[List[int]
             continue
 
         sub = gray[y1:y2, x1:x2]
+        # Guard: never slice across continuous thin side borders of a framed plot (e.g. 1px FlowJo frame)
+        has_lr_frame = (
+            bw >= 48
+            and float(np.mean(np.min(sub[:, :3], axis=1) < 224)) >= 0.82
+            and float(np.mean(np.min(sub[:, -3:], axis=1) < 224)) >= 0.82
+        )
+        has_tb_frame = (
+            bh >= 48
+            and float(np.mean(np.min(sub[:3, :], axis=0) < 224)) >= 0.82
+            and float(np.mean(np.min(sub[-3:, :], axis=0) < 224)) >= 0.82
+        )
         # Require >= 97.5% white pixels across full span to count as a clean gutter
         row_white = np.mean(sub > 238, axis=1) >= 0.975
         col_white = np.mean(sub > 238, axis=0) >= 0.975
 
-        h_runs = _find_white_gutter_runs(row_white, min_gap=2)
-        v_runs = _find_white_gutter_runs(col_white, min_gap=2)
+        h_runs = [] if has_lr_frame else _find_white_gutter_runs(row_white, min_gap=2)
+        v_runs = [] if has_tb_frame else _find_white_gutter_runs(col_white, min_gap=2)
 
         best_split = None
         best_score = -1.0
@@ -677,9 +986,18 @@ def _snap_figure_boxes(
     white_protected = [False] * n
     black_locked = [False] * n
 
-    # Pre-check black frames & white sparse subplots before CV anchoring
+    # Step 0a: Global CV rectangular frame discovery & 1-to-1 anchoring (handles black & light-gray FlowJo borders)
+    cv_framed_blocks = _discover_cv_framed_boxes(gray, min_side=60)
+    cv_frame_anchored = _anchor_boxes_to_framed_blocks(boxes, cv_framed_blocks)
+    for i in range(n):
+        if cv_frame_anchored[i]:
+            black_locked[i] = True
+
+    # Pre-check local black/gray frames & white sparse subplots before CV white-gutter anchoring
     white_sparse_mods = {"in_vivo", "brightfield", "other"}
     for i in range(n):
+        if black_locked[i]:
+            continue
         b = boxes[i]
         mod_i = str(raw_items[i].get("modality") or "other").lower()
         locked, snapped_b = _detect_black_frame_edges(gray, b)
@@ -691,7 +1009,7 @@ def _snap_figure_boxes(
         if mod_i in white_sparse_mods and crop_g.size > 0 and float(np.mean(crop_g > 240)) > 0.60:
             white_protected[i] = True
 
-    # Step 0: Deterministic CV white-gutter block discovery & 1-to-1 anchoring
+    # Step 0b: Deterministic CV white-gutter block discovery & 1-to-1 anchoring
     cv_blocks = _discover_cv_white_gutter_blocks(gray, min_side=28)
     cv_anchored = _anchor_boxes_to_cv_blocks(gray, boxes, black_locked, white_protected, cv_blocks)
 
@@ -837,6 +1155,7 @@ def _snap_figure_boxes(
                 "snap_info": {
                     "white_protected": bool(white_protected[i]),
                     "black_frame_locked": bool(black_locked[i]),
+                    "cv_frame_anchored": bool(cv_frame_anchored[i]),
                     "cv_gutter_anchored": bool(cv_anchored[i]),
                     "zero_gap_edges": sorted(zero_gap_sets[i]),
                 },
@@ -1019,7 +1338,14 @@ def run_snap_crop(
             shutil.copy2(finfo["image_abs"], dst_fig)
             write_image_bgr(safe_join(out_root, fig_web_rel), make_web_preview(bgr, 1600), quality=88)
 
-        snapped = _snap_figure_boxes(bgr, raw_by_fig[fid])
+        # Pre-snap nested/cross-panel fragment deduplication so truncated duplicates
+        # do not corrupt multi-unit CV anchoring or tight neighbor seam pairing
+        deduped_raw, pre_skipped = _dedup_nested_boxes(
+            raw_by_fig[fid], box_key="raw_bbox", nms_iou=nms_iou, iom_thr=0.80
+        )
+        stats["skipped_nms"] += pre_skipped
+
+        snapped = _snap_figure_boxes(bgr, deduped_raw)
 
         # Filter blank & too small after snapping
         valid_after_snap: List[Dict[str, Any]] = []
@@ -1034,17 +1360,11 @@ def run_snap_crop(
                 continue
             valid_after_snap.append(item)
 
-        # NMS deduplication (keep larger area first)
-        valid_after_snap.sort(
-            key=lambda it: (it["bbox"][2] - it["bbox"][0]) * (it["bbox"][3] - it["bbox"][1]),
-            reverse=True,
+        # Post-snap IoU + IoM nested deduplication with Subdivision guard
+        kept, post_skipped = _dedup_nested_boxes(
+            valid_after_snap, box_key="bbox", nms_iou=nms_iou, iom_thr=0.80
         )
-        kept: List[Dict[str, Any]] = []
-        for item in valid_after_snap:
-            if any(_iou(item["bbox"], k["bbox"]) >= nms_iou for k in kept):
-                stats["skipped_nms"] += 1
-                continue
-            kept.append(item)
+        stats["skipped_nms"] += post_skipped
 
         # Sort reading order
         if kept:

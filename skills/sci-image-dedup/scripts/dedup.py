@@ -32,6 +32,25 @@ from setup_env import DINOV2_MODEL_ID, find_dinov2_cache
 THRESHOLDS = [50, 60, 70, 80, 90, 95, 99]
 
 
+def _bbox_iom(a: List[int], b: List[int]) -> float:
+    """Intersection over Minimum area for two [x1, y1, x2, y2] boxes."""
+    if not a or not b or len(a) != 4 or len(b) != 4:
+        return 0.0
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0:
+        return 0.0
+    aa = max(1, (a[2] - a[0]) * (a[3] - a[1]))
+    ab = max(1, (b[2] - b[0]) * (b[3] - b[1]))
+    return inter / float(min(aa, ab))
+
+
+def _is_same_fig_self_overlap(ua: Dict[str, Any], ub: Dict[str, Any], thr: float = 0.50) -> bool:
+    return ua["fig_id"] == ub["fig_id"] and _bbox_iom(ua.get("bbox", []), ub.get("bbox", [])) >= thr
+
+
 def _encode_dinov2_streaming(crop_paths: List[Path], batch_size: int = 32):
     """Stream-encode all unit crops with strictly offline local DINOv2-small (0° + 90°)."""
     import numpy as np
@@ -302,6 +321,8 @@ def run_dedup(
         verified_pair_scores: Dict[Tuple[int, int], float] = {}
 
         for i, j in sorted(refine_pairs):
+            if _is_same_fig_self_overlap(flat_units[i], flat_units[j]):
+                continue
             fa, fb = feats[i], feats[j]
             dino_s = float(sim_mat[i, j])
             mod_a = str(fa.get("modality") or "other").lower()
@@ -398,6 +419,8 @@ def run_dedup(
         min_vis_pct = dino_thr * 100.0
         for i in range(N):
             for j in range(i + 1, N):
+                if _is_same_fig_self_overlap(flat_units[i], flat_units[j]):
+                    continue
                 if (i, j) in verified_pair_scores:
                     sc = verified_pair_scores[(i, j)]
                 else:
