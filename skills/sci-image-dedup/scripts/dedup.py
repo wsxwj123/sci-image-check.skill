@@ -226,7 +226,7 @@ def run_dedup(
             )
 
     N = len(flat_units)
-    total_pairs_checked = N * (N - 1) // 2
+    total_pairs_checked = 0
     total_pairs_above: Dict[str, int] = {str(t): 0 for t in THRESHOLDS}
     inter_hits: List[Dict[str, Any]] = []
     cm_hits: List[Dict[str, Any]] = []
@@ -294,9 +294,11 @@ def run_dedup(
         if N <= 80:
             for i in range(N):
                 for j in range(i + 1, N):
+                    if _is_same_fig_self_overlap(flat_units[i], flat_units[j]):
+                        continue
                     if float(sim_mat[i, j]) >= 0.35 or (
-                        flat_units[i]["modality"] == "western_blot"
-                        and flat_units[j]["modality"] == "western_blot"
+                        flat_units[i]["modality"] in {"western_blot", "gel"}
+                        and flat_units[j]["modality"] in {"western_blot", "gel"}
                     ):
                         refine_pairs.add((i, j))
         else:
@@ -414,13 +416,14 @@ def run_dedup(
             )
             verified_pair_scores[(i, j)] = score_pct
 
-        # Unified threshold statistics: each unique unordered pair counted once + each cm_hit counted once
+        # Unified threshold statistics: count only valid non-self-overlapping inter-unit pairs
         visual_pool: List[Tuple[float, int, int]] = []
         min_vis_pct = dino_thr * 100.0
         for i in range(N):
             for j in range(i + 1, N):
                 if _is_same_fig_self_overlap(flat_units[i], flat_units[j]):
                     continue
+                total_pairs_checked += 1
                 if (i, j) in verified_pair_scores:
                     sc = verified_pair_scores[(i, j)]
                 else:
@@ -434,11 +437,6 @@ def run_dedup(
         visual_candidates = _stratified_visual_candidates(
             visual_pool, flat_units, max_candidates=max_visual_candidates
         )
-
-    for cm in cm_hits:
-        for t in THRESHOLDS:
-            if cm["score_pct"] >= t:
-                total_pairs_above[str(t)] += 1
 
     inter_hits.sort(key=lambda x: (-x["score_pct"], -x["inliers"]))
     cm_hits.sort(key=lambda x: -x["score_pct"])

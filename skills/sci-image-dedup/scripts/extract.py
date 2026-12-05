@@ -124,18 +124,37 @@ def _stitch_pdf_page_strips(
             parent[rb] = ra
 
     tol_pt = 2.5
+
+    def _px_density(it: Dict[str, Any], axis: str) -> float:
+        r = it["rect"]
+        if axis == "x":
+            return it["bgr"].shape[1] / max(1.0, r[2] - r[0])
+        return it["bgr"].shape[0] / max(1.0, r[3] - r[1])
+
     for i in range(n):
         ax0, ay0, ax1, ay1 = placed_imgs[i]["rect"]
         for j in range(i + 1, n):
             bx0, by0, bx1, by1 = placed_imgs[j]["rect"]
-            # Vertical stack of horizontal strips (same x0/x1, touching y boundary)
+            # Vertical stack of horizontal strips: aligned x, truly adjacent non-overlapping y, consistent pixel density
             same_x = abs(ax0 - bx0) <= tol_pt and abs(ax1 - bx1) <= tol_pt
-            touch_y = abs(ay1 - by0) <= tol_pt or abs(by1 - ay0) <= tol_pt
-            # Horizontal stack of vertical strips (same y0/y1, touching x boundary)
+            touch_y = (
+                (abs(ay1 - by0) <= tol_pt and ay0 < by0 - tol_pt and by1 > ay1 + tol_pt)
+                or (abs(by1 - ay0) <= tol_pt and by0 < ay0 - tol_pt and ay1 > by1 + tol_pt)
+            )
+            # Horizontal stack of vertical strips: aligned y, truly adjacent non-overlapping x, consistent pixel density
             same_y = abs(ay0 - by0) <= tol_pt and abs(ay1 - by1) <= tol_pt
-            touch_x = abs(ax1 - bx0) <= tol_pt or abs(bx1 - ax0) <= tol_pt
-            if (same_x and touch_y) or (same_y and touch_x):
-                union(i, j)
+            touch_x = (
+                (abs(ax1 - bx0) <= tol_pt and ax0 < bx0 - tol_pt and bx1 > ax1 + tol_pt)
+                or (abs(bx1 - ax0) <= tol_pt and bx0 < ax0 - tol_pt and ax1 > bx1 + tol_pt)
+            )
+            if same_x and touch_y:
+                dx_a, dx_b = _px_density(placed_imgs[i], "x"), _px_density(placed_imgs[j], "x")
+                if max(dx_a, dx_b) / max(1e-6, min(dx_a, dx_b)) <= 1.35:
+                    union(i, j)
+            elif same_y and touch_x:
+                dy_a, dy_b = _px_density(placed_imgs[i], "y"), _px_density(placed_imgs[j], "y")
+                if max(dy_a, dy_b) / max(1e-6, min(dy_a, dy_b)) <= 1.35:
+                    union(i, j)
 
     groups: Dict[int, List[Dict[str, Any]]] = {}
     for idx, item in enumerate(placed_imgs):
@@ -160,29 +179,37 @@ def _stitch_pdf_page_strips(
         y_span_var = max(ys0) - min(ys0)
 
         if x_span_var <= tol_pt * 2:
-            # Vertical stack of horizontal strips
+            # Vertical stack of horizontal strips (bounded by MAX_RENDER_PIXELS)
             grp.sort(key=lambda it: it["rect"][1])
             target_w = max(it["bgr"].shape[1] for it in grp)
+            est_h = sum(it["bgr"].shape[0] for it in grp)
+            scale = (MAX_RENDER_PIXELS / float(max(1, target_w * est_h))) ** 0.5 if target_w * est_h > MAX_RENDER_PIXELS else 1.0
+            out_w = max(1, int(round(target_w * scale)))
             aligned = []
             for it in grp:
                 im = it["bgr"]
-                if im.shape[1] != target_w:
-                    im = cv2.resize(im, (target_w, im.shape[0]), interpolation=cv2.INTER_LINEAR)
+                out_h = max(1, int(round(im.shape[0] * scale)))
+                if im.shape[1] != out_w or im.shape[0] != out_h:
+                    im = cv2.resize(im, (out_w, out_h), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR)
                 aligned.append(im)
             merged_bgr = np.vstack(aligned)
         elif y_span_var <= tol_pt * 2:
-            # Horizontal stack of vertical strips
+            # Horizontal stack of vertical strips (bounded by MAX_RENDER_PIXELS)
             grp.sort(key=lambda it: it["rect"][0])
             target_h = max(it["bgr"].shape[0] for it in grp)
+            est_w = sum(it["bgr"].shape[1] for it in grp)
+            scale = (MAX_RENDER_PIXELS / float(max(1, est_w * target_h))) ** 0.5 if est_w * target_h > MAX_RENDER_PIXELS else 1.0
+            out_h = max(1, int(round(target_h * scale)))
             aligned = []
             for it in grp:
                 im = it["bgr"]
-                if im.shape[0] != target_h:
-                    im = cv2.resize(im, (im.shape[1], target_h), interpolation=cv2.INTER_LINEAR)
+                out_w = max(1, int(round(im.shape[1] * scale)))
+                if im.shape[0] != out_h or im.shape[1] != out_w:
+                    im = cv2.resize(im, (out_w, out_h), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR)
                 aligned.append(im)
             merged_bgr = np.hstack(aligned)
         else:
-            # General 2D tile assembly onto unified canvas proportional to PDF points
+            # General 2D tile assembly onto unified canvas proportional to PDF points (OOM & bounds guarded)
             min_x = min(it["rect"][0] for it in grp)
             min_y = min(it["rect"][1] for it in grp)
             max_x = max(it["rect"][2] for it in grp)
@@ -193,15 +220,20 @@ def _stitch_pdf_page_strips(
             px_per_pt = float(np.median(scales))
             cw = max(1, int(round((max_x - min_x) * px_per_pt)))
             ch = max(1, int(round((max_y - min_y) * px_per_pt)))
+            if cw * ch > MAX_RENDER_PIXELS:
+                down = (MAX_RENDER_PIXELS / float(cw * ch)) ** 0.5
+                px_per_pt *= down
+                cw = max(1, int(round((max_x - min_x) * px_per_pt)))
+                ch = max(1, int(round((max_y - min_y) * px_per_pt)))
             merged_bgr = np.full((ch, cw, 3), 255, dtype=np.uint8)
             for it in grp:
-                rx0 = max(0, int(round((it["rect"][0] - min_x) * px_per_pt)))
-                ry0 = max(0, int(round((it["rect"][1] - min_y) * px_per_pt)))
-                rx1 = min(cw, int(round((it["rect"][2] - min_x) * px_per_pt)))
-                ry1 = min(ch, int(round((it["rect"][3] - min_y) * px_per_pt)))
-                tw, th = max(1, rx1 - rx0), max(1, ry1 - ry0)
+                rx0 = max(0, min(cw - 1, int(round((it["rect"][0] - min_x) * px_per_pt))))
+                ry0 = max(0, min(ch - 1, int(round((it["rect"][1] - min_y) * px_per_pt))))
+                rx1 = max(rx0 + 1, min(cw, int(round((it["rect"][2] - min_x) * px_per_pt))))
+                ry1 = max(ry0 + 1, min(ch, int(round((it["rect"][3] - min_y) * px_per_pt))))
+                tw, th = rx1 - rx0, ry1 - ry0
                 tile = cv2.resize(it["bgr"], (tw, th), interpolation=cv2.INTER_LINEAR)
-                merged_bgr[ry0 : ry0 + th, rx0 : rx0 + tw] = tile
+                merged_bgr[ry0:ry1, rx0:rx1] = tile
 
         first = grp[0]
         stitched_out.append(
@@ -227,10 +259,10 @@ def _stitch_pdf_page_strips(
 def _extract_pdf_with_fitz(
     pdf_path: Path, pdf_mode: str, dpi: int, min_size: int
 ) -> List[Dict[str, Any]]:
+    import sys
     import fitz
 
     items: List[Dict[str, Any]] = []
-    seen_xrefs: set[int] = set()
     try:
         doc = fitz.open(str(pdf_path))
     except Exception as exc:
@@ -289,7 +321,10 @@ def _extract_pdf_with_fitz(
                                 "stitched_count": 1,
                             }
                         )
-                    except Exception:
+                    except Exception as exc:
+                        sys.stderr.write(
+                            f"[warn] 跳过无法解码的 PDF 嵌入图 {pdf_path.name} p{page_num} xref={xref}: {exc}\n"
+                        )
                         continue
 
                 stitched = _stitch_pdf_page_strips(raw_placed)
@@ -298,11 +333,8 @@ def _extract_pdf_with_fitz(
                     bgr = st["bgr"]
                     if min(bgr.shape[0], bgr.shape[1]) < min_size:
                         continue
-                    # Cross-page dedup only for single non-stitched xrefs
-                    if st.get("stitched_count", 1) == 1:
-                        if st["xref"] in seen_xrefs:
-                            continue
-                        seen_xrefs.add(st["xref"])
+                    # Do NOT deduplicate by xref across pages or distinct placements:
+                    # reusing the same embedded XObject in two Figures is a primary duplication signal.
                     emb_idx += 1
                     suffix = f"p{page_num:02d}_fig{emb_idx:02d}" if st.get("stitched_count", 1) > 1 else f"p{page_num:02d}_emb{emb_idx:02d}"
                     page_items.append(
@@ -349,6 +381,8 @@ def _extract_pdf_with_poppler(
                 ["pdfimages", "-png", abs_pdf, prefix],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 shell=False,
                 check=False,
             )
@@ -374,6 +408,8 @@ def _extract_pdf_with_poppler(
                 ["pdftoppm", "-png", "-r", str(dpi), abs_pdf, prefix],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 shell=False,
                 check=False,
             )

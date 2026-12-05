@@ -910,9 +910,10 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
     const fullMap = DATA.total_pairs_above || {};
     const nearest = [...THRESHOLDS].reverse().find(t => t <= state.threshold) || 50;
     const fullCnt = fullMap[String(state.threshold)] != null ? fullMap[String(state.threshold)] : `≤ ${fullMap[String(nearest)] ?? 0}`;
+    const cmCount = RECORDS.filter(r => r.kind === "copymove" && r.score_pct >= state.threshold).length;
     document.getElementById("pool-hint").innerHTML = `
       <span>当前筛选 <b>${list.length}</b> 条（几何/Copy-Move 确证 <b>${list.filter(r => r.verified).length}</b> 条 · 视觉候选 <b>${list.filter(r => !r.verified).length}</b> 条）</span>
-      <span>全库 ${(DATA.total_pairs_checked || 0).toLocaleString()} 对中 ≥ ${state.threshold}% 原始总对数：<b>${escHtml(fullCnt)}</b></span>
+      <span>全库 ${(DATA.total_pairs_checked || 0).toLocaleString()} 图间对中 ≥ ${state.threshold}%：<b>${escHtml(fullCnt)}</b> 对${cmCount > 0 ? ` + Copy-Move <b>${cmCount}</b> 处` : ""}</span>
     `;
 
     if (state.pairIdx >= list.length) state.pairIdx = Math.max(0, list.length - 1);
@@ -1057,11 +1058,25 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
   function jumpToCard(recordId) {
     switchTab("dedup");
     const rec = RECORDS.find(r => r.id === recordId);
+    let needRefreshPresets = false;
     if (rec && rec.score_pct < state.threshold) {
       state.threshold = Math.max(50, Math.floor(rec.score_pct));
       document.getElementById("sim-slider").value = state.threshold;
       document.getElementById("slider-val").textContent = `${state.threshold}%`;
       document.getElementById("sim-now-badge").textContent = `≥ ${state.threshold}%`;
+      needRefreshPresets = true;
+    }
+    const chk = document.getElementById("chk-verified");
+    if (rec && chk && chk.checked && !rec.verified) {
+      chk.checked = false;
+      needRefreshPresets = true;
+    }
+    const sel = document.getElementById("sel-scope");
+    if (rec && sel && sel.value !== "all" && sel.value !== rec.scope) {
+      sel.value = "all";
+      needRefreshPresets = true;
+    }
+    if (needRefreshPresets) {
       renderPresets();
     }
     if (state.verdict !== "all" && rec && state.verdict !== rec.verdict) {
