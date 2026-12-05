@@ -95,6 +95,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--reviews", default=None, help="可选多模态终审 reviews.json 路径")
     p_rep.add_argument("--out", required=True, help="输出 report.html 路径")
     p_rep.add_argument("--title", default=None, help="自定义报告标题")
+    p_rep.add_argument("--open", action="store_true", dest="open_browser", help="生成后自动在系统默认浏览器中打开报告")
 
     return p
 
@@ -238,6 +239,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                 f"report 完成：{res['total_figures']} 张 Figure / {res['total_records']} 条记录 -> {res['out_html']}"
                 + ("（已自动打包独立 _assets）" if res["bundled_assets"] else "")
             )
+            if args.open_browser:
+                import webbrowser
+
+                uri = Path(res["out_html"]).resolve().as_uri()
+                try:
+                    opened = webbrowser.open(uri)
+                    if opened:
+                        print(f"已在默认浏览器中打开报告: {uri}")
+                    else:
+                        print(f"[提示] 未能自动唤起浏览器，请手动打开: {res['out_html']}", file=sys.stderr)
+                except Exception as exc:
+                    print(f"[提示] 自动打开浏览器失败（{sanitize_text(str(exc))}），请手动打开: {res['out_html']}", file=sys.stderr)
             return 0
 
         raise ExitError(f"未知子命令: {cmd}", code=2)

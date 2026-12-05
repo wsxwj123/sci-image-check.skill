@@ -55,7 +55,7 @@ EMBO 固化安全校验值：
    ```bash
    sci_dedup.py dedup --units units.json --out-dir DIR [--dino-thr 0.50] [--top-k 15] [--min-inliers 12] [--max-visual-candidates 500] [--mask-corners true|false] [--enable-copymove true|false]
    ```
-8. **`report`**（双选项卡零 CDN 离线 HTML 报告，跨目录自动打包 `<stem>_assets/`）
+8. **`report`**（双选项卡零 CDN 离线 HTML 报告，跨目录自动打包 `<stem>_assets/`，加 `--open` 自动用默认浏览器打开）
    ```bash
-   sci_dedup.py report --units units.json --dedup dedup_results.json [--reviews reviews.json] --out report.html [--title TITLE]
+   sci_dedup.py report --units units.json --dedup dedup_results.json [--reviews reviews.json] --out report.html [--title TITLE] [--open]
    ```

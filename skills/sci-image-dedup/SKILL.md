@@ -102,15 +102,16 @@ description: SCI 学术论文图片查重与篡改检测全流程技能（Window
 2. 仅逐张审阅 `<OUT>/dedup_results.json` 中 `inter_hits` 与 `cm_hits` 对应的 `<OUT>/evidence/*.jpg`（通常仅几张至十几张，无需让大模型两两比对全库）；
 3. 写出 `<OUT>/reviews.json`（每条给出 `record_id`、`verdict` 与简洁中文 `reason`）。
 
-#### 4.2 生成双选项卡离线交互报告
+#### 4.2 生成双选项卡离线交互报告并自动打开
 ```bash
 <PY> "<SKILL_DIR>/scripts/sci_dedup.py" report \
   --units "<OUT>/units.json" \
   --dedup "<OUT>/dedup_results.json" \
   --reviews "<OUT>/reviews.json" \
-  --out "<OUT>/report.html"
+  --out "<OUT>/report.html" \
+  --open
 ```
-（无 `reviews.json` 时省略 `--reviews` 即可正常生成；若 `--out` 指向外部目录，脚本会自动把所需图片打包到 `<stem>_assets/` 确保离线搬运不裂图。）
+（无 `reviews.json` 时省略 `--reviews` 即可正常生成；加上 `--open` 会在生成完成后自动用系统默认浏览器打开报告，无桌面环境/自动化测试可省略 `--open`；若 `--out` 指向外部目录，脚本会自动把所需图片打包到 `<stem>_assets/` 确保离线搬运不裂图。）
 
 向用户交付 `<OUT>/report.html`（双选项卡：**「大 Figure 切分对照」**左右实时双向锁定高亮 + **「相似度查重比对」**单对左右翻页、50–99% 自由阈值切换、每对下方双整图 SVG 框选高亮）与精简风险汇总。
 
