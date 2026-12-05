@@ -77,9 +77,13 @@ def _pixmap_to_bgr(pix):
 
     if pix.colorspace is None or pix.n - pix.alpha != 3:
         pix = fitz.Pixmap(fitz.csRGB, pix)
-    if pix.alpha:
-        pix = fitz.Pixmap(fitz.csRGB, pix)
     arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    if pix.alpha and pix.n == 4:
+        # Composite transparent areas over pure white so white-gutter splitting never sees black background
+        rgb = arr[:, :, :3].astype(np.float32)
+        alpha = (arr[:, :, 3:4].astype(np.float32)) / 255.0
+        comp = np.clip(rgb * alpha + 255.0 * (1.0 - alpha), 0.0, 255.0).astype(np.uint8)
+        return cv2.cvtColor(comp, cv2.COLOR_RGB2BGR)
     if pix.n == 4:
         return cv2.cvtColor(arr, cv2.COLOR_RGBA2BGR)
     return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)

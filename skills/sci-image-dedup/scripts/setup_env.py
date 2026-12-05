@@ -78,7 +78,8 @@ def resolve_embo_model(
 
     Priority:
       --embo-model > --model-dir > SCI_DEDUP_MODEL_DIR > <skill>/models/
-      > ~/.cache/sci-image-dedup/models/ > cwd and up to 3 parent dirs models/
+      > ~/.cache/sci-image-dedup/models/
+    (Never scans untrusted user working directories for pickle .pt files.)
     """
     candidates: List[Path] = []
     if embo_model:
@@ -100,14 +101,6 @@ def resolve_embo_model(
 
     candidates.append(skill_root_dir() / "models" / EMBO_FILENAME)
     candidates.append(default_cache_model_dir() / EMBO_FILENAME)
-
-    cwd = Path.cwd().resolve()
-    cur = cwd
-    for _ in range(4):
-        candidates.append(cur / "models" / EMBO_FILENAME)
-        if cur.parent == cur:
-            break
-        cur = cur.parent
 
     seen: set[str] = set()
     searched_list: List[str] = []
@@ -291,6 +284,11 @@ def format_doctor_human(report: Dict[str, Any]) -> str:
         lines.append("")
         lines.append(f"下一步建议：{report['install_hint']}")
     return "\n".join(lines)
+
+
+def verify_embo_file(path: Path) -> Tuple[bool, str]:
+    """Verify EMBO pickle weight size, Zip header, and SHA-256 before loading."""
+    return _verify_embo_file(path)
 
 
 def _verify_embo_file(path: Path) -> Tuple[bool, str]:

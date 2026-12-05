@@ -275,7 +275,14 @@ def match_sift_pair(feat_a: Dict[str, Any], feat_b: Dict[str, Any], min_inliers:
     if best is None:
         return None
 
+    # Convert scale from working-resolution coords back to original crop pixel resolution
+    ws_a = float(feat_a.get("work_scale", 1.0))
+    ws_b = float(feat_b.get("work_scale", 1.0))
+    if ws_a > 0 and ws_b > 0 and abs(ws_a - ws_b) > 1e-6:
+        best["scale"] = round(float(best["scale"]) * (ws_a / ws_b), 2)
+
     best["matcher"] = "sift"
+    best["verified_kind"] = "local_geom"
     return best
 
 
@@ -354,6 +361,7 @@ def match_square_affine2d(
 
         cand = {
             "matcher": "square_affine2d",
+            "verified_kind": "local_geom",
             "mirrored": bool(mirrored),
             "inliers": n_in,
             "good": len(good),
@@ -406,9 +414,29 @@ def match_clahe_grad_ncc(
     if best_ncc < threshold:
         return None
 
-    # Build pose-mapped correspondence anchor points on high-gradient band regions
-    # so evidence.py renders clear green correspondence lines for low-texture NCC hits too.
-    gh, gw = ga.shape[:2]
+    # Local 2x2 patch-level verification on the aligned gradient maps to reject unrelated WB/gel lanes
+    # that merely share a single global horizontal band structure
+    base_best = np.fliplr(ga) if best_mirrored else ga
+    rot_best = np.rot90(base_best, best_k)
+    gh, gw = rot_best.shape[:2]
+    mh, mw = gh // 2, gw // 2
+    active_quads = 0
+    matched_quads = 0
+    for qy0, qy1 in ((0, mh), (mh, gh)):
+        for qx0, qx1 in ((0, mw), (mw, gw)):
+            qa = rot_best[qy0:qy1, qx0:qx1]
+            qb = gb[qy0:qy1, qx0:qx1]
+            if float(qa.std()) < 2.0 and float(qb.std()) < 2.0:
+                continue
+            active_quads += 1
+            qa_n = (qa - float(qa.mean())) / (float(qa.std()) + 1e-6)
+            qb_n = (qb - float(qb.mean())) / (float(qb.std()) + 1e-6)
+            if float(np.mean(qa_n * qb_n)) >= 0.72:
+                matched_quads += 1
+    if active_quads >= 2 and matched_quads < max(2, active_quads - 1):
+        return None
+
+    # Build pose-mapped guide points (rendered as orange dashed lines, NOT local SIFT inliers)
     grid_r, grid_c = 3, 4
     pts_a_list: List[List[float]] = []
     pts_b_list: List[List[float]] = []
@@ -427,10 +455,8 @@ def match_clahe_grad_ncc(
             loc = np.unravel_index(int(np.argmax(cell)), cell.shape)
             gy_i = y0 + int(loc[0])
             gx_i = x0 + int(loc[1])
-            # Normalized coords in [0, 1] on full 96x96 frame (accounting for 6px trim)
             u_a = (gx_i + 6.5) / 96.0
             v_a = (gy_i + 6.5) / 96.0
-            # Apply horizontal flip then k * 90° CCW rotation (matching np.rot90(base, k))
             u_t = (1.0 - u_a) if best_mirrored else u_a
             v_t = v_a
             for _ in range(best_k):
@@ -443,9 +469,10 @@ def match_clahe_grad_ncc(
 
     return {
         "matcher": "clahe_grad_ncc",
+        "verified_kind": "global_ncc",
         "mirrored": bool(best_mirrored),
-        "inliers": len(pts_a_list),
-        "good": len(pts_a_list),
+        "inliers": 0,
+        "good": 0,
         "inlier_ratio": round(best_ncc, 3),
         "scale": 1.0,
         "angle": round(best_angle, 1),

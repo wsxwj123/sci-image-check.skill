@@ -195,15 +195,21 @@ def run_report(
         )
         rev = _match_review(rec_id, a_uid, b_uid, is_cm=False)
         verdict = rev["verdict"] if rev else "needs_check"
-        reason = rev["reason"] if (rev and rev["reason"]) else (
-            f"本地几何算法确证（{h.get('matcher')}，关系={h.get('relation')}，内点={h.get('inliers')}），建议核对原图分组标签以确认是否为正常同源或不当复用。"
+        matcher_name = str(h.get("matcher") or "sift")
+        verified_kind = str(h.get("verified_kind") or ("global_ncc" if matcher_name == "clahe_grad_ncc" else "local_geom"))
+        default_reason = (
+            f"低纹理全局姿态 NCC 对照命中（{matcher_name}，关系={h.get('relation')}，非局部 SIFT 内点），请结合橙色虚线核对局部条带/组织细节。"
+            if verified_kind == "global_ncc"
+            else f"本地几何算法确证（{matcher_name}，关系={h.get('relation')}，内点={h.get('inliers')}），建议核对原图分组标签以确认是否为正常同源或不当复用。"
         )
+        reason = rev["reason"] if (rev and rev["reason"]) else default_reason
         ua = unit_info_map.get(a_uid, {})
         ub = unit_info_map.get(b_uid, {})
         records.append(
             {
                 "id": rec_id,
                 "kind": "inter_verified",
+                "verified_kind": verified_kind,
                 "scope": str(h.get("scope") or ("same_fig" if h.get("same_fig") else "cross_fig")),
                 "verdict": verdict,
                 "verified": True,
@@ -215,7 +221,7 @@ def run_report(
                 "b_fig": str(h.get("b_fig") or ub.get("fig_id", "")),
                 "modality": str(ua.get("modality") or "other"),
                 "relation": str(h.get("relation") or "overlap"),
-                "matcher": str(h.get("matcher") or "sift"),
+                "matcher": matcher_name,
                 "inliers": int(h.get("inliers", 0)),
                 "inlier_ratio": float(h.get("inlier_ratio", 0.0)),
                 "scale": float(h.get("scale", 1.0)),

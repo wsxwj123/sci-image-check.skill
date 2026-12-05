@@ -27,7 +27,7 @@ description: SCI 学术论文图片查重与篡改检测全流程技能（Window
 2. **`ready == false`**：
    - 若仅 `missing_modules` 非空：先检查本机是否安装了其他已配好依赖的 Python 解释器（如 macOS/Linux 的 `~/.pyenv/shims/python`、`conda`、`venv` 或 Windows 的 `py -3` / conda / `.venv`），若某个解释器执行 `doctor --json` 返回 `ready == true`，直接使用该解释器继续，无需重复装包。
    - 若确认当前所有可用环境仍缺失包或小模型：**绝不静默联网安装**。用简洁中文向用户列出：`missing_modules`（缺失的 Python 包）与 `missing_models`（缺失的小模型名与预估体积：`embo` 约 64 MB、`dinov2` 约 88 MB），附上 `install_hint` 中的安装命令，**请用户确认后再安装**。
-   - 用户确认后执行安装（`setup` 强制仅走 `https://` 并对 EMBO 权重执行流式 SHA-256 校验，防 pickle 篡改）：
+   - 用户确认后执行安装（`setup` 强制仅走 `https://` 并对 EMBO 权重执行流式 SHA-256 校验，且 `panelize` 每次加载 `.pt` 权重前同样强制复验 SHA-256，防 pickle 篡改）：
      ```bash
      # 如有缺失 Python 包，先经用户确认执行 pip install ...
      <PY> "<SKILL_DIR>/scripts/sci_dedup.py" setup --only all
@@ -48,7 +48,7 @@ description: SCI 学术论文图片查重与篡改检测全流程技能（Window
 <PY> "<SKILL_DIR>/scripts/sci_dedup.py" extract "<INPUT_1>" ["<INPUT_2>" ...] --out-dir "<OUT>"
 ```
 
-- PDF 默认 `auto` 模式：每页优先提取原始无损嵌入位图并按 `xref` 去重，无嵌入图页面自动高 DPI 渲染兜底。
+- PDF 默认 `auto` 模式：每页优先提取原始无损嵌入位图（同页同坐标去重、跨页/不同位置共享 `xref` 原图复用完整保留防漏检，自动拼合 Word/AI 水平条带切分，带 SMask 透明底在白底上合成），无嵌入图页面自动高 DPI 渲染兜底。
 - 产出：`<OUT>/figures/*.png`、`<OUT>/figures_web/*.jpg`、`<OUT>/manifest.json`。
 
 ### Step 2：三段式像素级贴边切分（切到最小实验单元）
@@ -57,7 +57,7 @@ description: SCI 学术论文图片查重与篡改检测全流程技能（Window
 ```bash
 <PY> "<SKILL_DIR>/scripts/sci_dedup.py" panelize --manifest "<OUT>/manifest.json" --out-dir "<OUT>"
 ```
-- 产出：`<OUT>/panels/*.png` 与 `<OUT>/panels.json`。小图（`max(W,H) <= 1200`）或低覆盖网格图自动回退为整图 1 个 Panel，防裁漏边缘。
+- 产出：`<OUT>/panels/*.png` 与 `<OUT>/panels.json`。小图（`max(W,H) <= 1200`）或低覆盖网格图自动回退整图；检出多框但仍有未覆盖非空白区域时自动补充框外 Panel，防裁漏边缘。
 
 #### 2.2 视觉精切（强制铁律：**1 Panel = 1 独立隔离上下文**，禁止主会话连读多图）
 > **三条硬性铁律（违背必导致严重坐标漂移）**：
@@ -83,14 +83,14 @@ description: SCI 学术论文图片查重与篡改检测全流程技能（Window
 - 自动执行白底稀疏外边保护（白像素 >60% 不缩自由边）、带完整黑框白底图 >72% 外框线锁定、内部紧贴边（<22 px）三级零缝定位（极窄缝 → 贯穿 LAB 色差+梯度峰 → 同行/同列中位传导）、NMS 去重、空白/统计图过滤。
 - 产出：`<OUT>/crops/*.png` 与 `<OUT>/units.json`。
 
-### Step 3：纯离线全变体查重与双路 Copy-Move 检测
+### Step 3：本地模型全变体查重与双路 Copy-Move 检测
 
 ```bash
 <PY> "<SKILL_DIR>/scripts/sci_dedup.py" dedup --units "<OUT>/units.json" --out-dir "<OUT>"
 ```
-- **硬性纯离线**（强制 `HF_HUB_OFFLINE=1`，绝不联网拉取 LoFTR 或任何权重）；
-- 图间三路精排：常规+水平镜像 SIFT、`384×384` 正方形归一化 SIFT+完整仿射 `Affine2D`（抗 ≥2× 非等比例压扁拉伸+旋转）、离线 8 姿态 CLAHE-Grad NCC（救低纹理 WB/暗荧光），叠加角标/流式框线屏蔽；
-- 图内双路 Copy-Move：`sift_pixel_cm`（高纹理图内复制块）+ `wb_lane_ncc`（WB 泳道粘贴），输出顶部带 **1:1 源/目标无框并排放大 + 逐像素差值热图** 的证据图 `evidence/cm_<id>.jpg`；
+- **本地缓存优先**（检测到本地 DINOv2 缓存后在导入 `timm` 前即启用 `HF_HUB_OFFLINE=1` 秒读权重，不发多余联网请求）；
+- 图间三路精排：常规+水平镜像 SIFT（绿色实线内点）、`384×384` 正方形归一化 SIFT+完整仿射 `Affine2D`（抗 ≥2× 非等比例压扁拉伸+旋转，绿色实线内点）、8 姿态 CLAHE-Grad NCC + 2×2 局部块复核（救低纹理 WB/暗荧光，橙色虚线标注「全局姿态对照（非 SIFT 内点）」），叠加角标/流式框线屏蔽；
+- 图内双路 Copy-Move（纯平移检测，每路单图输出置信度最高处）：`sift_pixel_cm`（高纹理图内复制块）+ `wb_lane_ncc`（WB 泳道粘贴），输出顶部带 **1:1 源/目标无框并排放大 + 逐像素差值热图** 的证据图 `evidence/cm_<id>.jpg`；
 - 同时计算 `50/60/70/80/90/95/99%` 全阈值分布与分层视觉候选。
 - 产出：`<OUT>/evidence/*.jpg` 与 `<OUT>/dedup_results.json`。
 

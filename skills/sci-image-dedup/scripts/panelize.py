@@ -17,7 +17,7 @@ from io_utils import (
     validate_safe_id,
     write_image_bgr,
 )
-from setup_env import resolve_embo_model
+from setup_env import resolve_embo_model, verify_embo_file
 
 
 def _box_iou(a: List[int], b: List[int]) -> float:
@@ -113,6 +113,38 @@ def _pad_box(box: List[int], w: int, h: int, pad: int = 8) -> List[int]:
     ]
 
 
+def _find_uncovered_content_boxes(
+    bgr, covered_boxes: List[List[int]], min_area_ratio: float = 0.03
+) -> List[List[int]]:
+    """Locate non-blank content regions outside EMBO panel boxes to prevent silent missed sub-images."""
+    import cv2
+    import numpy as np
+
+    h, w = bgr.shape[:2]
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    fg = (gray < 235).astype(np.uint8)
+    for x1, y1, x2, y2 in covered_boxes:
+        fg[max(0, y1) : min(h, y2), max(0, x1) : min(w, x2)] = 0
+
+    # Dilate moderately to merge nearby sub-figures / plots in the uncovered area into coarse panels
+    k = max(15, min(45, int(min(h, w) * 0.02)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+    closed = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, kernel)
+    num_l, _, stats, _ = cv2.connectedComponentsWithStats(closed, connectivity=8)
+
+    min_area = max(20000, int(w * h * min_area_ratio))
+    extras: List[List[int]] = []
+    for lbl in range(1, num_l):
+        x, y, bw, bh, _ = [int(v) for v in stats[lbl]]
+        if bw < 80 or bh < 80 or (bw * bh) < min_area:
+            continue
+        roi_fg = fg[y : y + bh, x : x + bw]
+        if float(roi_fg.mean()) < 0.08:
+            continue
+        extras.append([x, y, x + bw, y + bh])
+    return extras
+
+
 def run_panelize(
     manifest_path: str,
     out_dir: str,
@@ -143,6 +175,14 @@ def run_panelize(
             "未找到本地 EMBO Panel 检测权重 embo_panel_no_labels.pt（绝不静默联网下载）。\n"
             f"已查找路径: {searched}\n"
             "请先经用户确认后执行: python skills/sci-image-dedup/scripts/sci_dedup.py setup --only embo",
+            code=2,
+        )
+
+    ok_hash, hash_msg = verify_embo_file(weight_path)
+    if not ok_hash:
+        raise ExitError(
+            f"EMBO 权重加载前 SHA-256 安全校验未通过，拒绝反序列化 ({weight_path}): {hash_msg}。\n"
+            "请重新执行 setup --only embo --force 下载官方权重。",
             code=2,
         )
 
@@ -194,6 +234,8 @@ def run_panelize(
 
         fallback_reason: Optional[str] = None
         panel_boxes: List[List[int]] = []
+        uncovered_ratio = 0.0
+        supplemented_count = 0
 
         if max(w, h) <= small_max_side:
             fallback_reason = "small_image"
@@ -212,13 +254,22 @@ def run_panelize(
                         raw_boxes.append([x1, y1, x2, y2])
 
             merged = _merge_overlapping_boxes(raw_boxes, merge_iou=merge_iou)
+            cov_ratio = _union_coverage_ratio(merged, w, h) if merged else 0.0
+            uncovered_ratio = round(max(0.0, 1.0 - cov_ratio), 3)
+            supplemented_count = 0
             if not merged:
                 fallback_reason = "no_detection"
                 panel_boxes = [[0, 0, w, h]]
-            elif len(merged) <= 2 and _union_coverage_ratio(merged, w, h) < min_coverage:
+            elif len(merged) <= 2 and cov_ratio < min_coverage:
                 fallback_reason = "low_coverage"
                 panel_boxes = [[0, 0, w, h]]
             else:
+                if cov_ratio < min_coverage:
+                    extras = _find_uncovered_content_boxes(bgr, merged)
+                    if extras:
+                        supplemented_count = len(extras)
+                        merged = merged + extras
+                        fallback_reason = "supplemented_uncovered"
                 panel_boxes = [_pad_box(b, w, h, pad=8) for b in _sort_reading_order(merged)]
 
         panel_entries: List[Dict[str, Any]] = []
@@ -250,6 +301,8 @@ def run_panelize(
                 "image_rel": fig_image_rel,
                 "web_rel": fig_web_rel,
                 "fallback_reason": fallback_reason,
+                "uncovered_ratio": uncovered_ratio,
+                "supplemented_panels": supplemented_count,
                 "panels": panel_entries,
             }
         )

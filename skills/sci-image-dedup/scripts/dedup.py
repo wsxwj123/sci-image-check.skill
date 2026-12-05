@@ -52,22 +52,25 @@ def _is_same_fig_self_overlap(ua: Dict[str, Any], ub: Dict[str, Any], thr: float
 
 
 def _encode_dinov2_streaming(crop_paths: List[Path], batch_size: int = 32):
-    """Stream-encode all unit crops with strictly offline local DINOv2-small (0° + 90°)."""
+    """Stream-encode all unit crops with local DINOv2-small cache (0° + 90°).
+    Sets HF_HUB_OFFLINE before importing timm/huggingface_hub so cached weights load immediately without network stalls.
+    """
+    if find_dinov2_cache() is None:
+        raise ExitError(
+            "未检测到本地 DINOv2-small 模型缓存。\n"
+            "请先经用户确认后执行: python skills/sci-image-dedup/scripts/sci_dedup.py setup --only dinov2",
+            code=2,
+        )
+
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
     import numpy as np
     import timm
     import torch
     from PIL import Image
 
     configure_pil_limits()
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["TRANSFORMERS_OFFLINE"] = "1"
-
-    if find_dinov2_cache() is None:
-        raise ExitError(
-            "未检测到本地 DINOv2-small 离线缓存（dedup 严禁联网下载）。\n"
-            "请先经用户确认后执行: python skills/sci-image-dedup/scripts/sci_dedup.py setup --only dinov2",
-            code=2,
-        )
 
     device = "cpu"
     if torch.cuda.is_available():
@@ -403,6 +406,7 @@ def run_dedup(
                     "scope": "same_fig" if same_fig else "cross_fig",
                     "relation": relation,
                     "matcher": best_m["matcher"],
+                    "verified_kind": best_m.get("verified_kind", "local_geom"),
                     "mirrored": bool(best_m["mirrored"]),
                     "angle": float(best_m["angle"]),
                     "scale": float(best_m["scale"]),

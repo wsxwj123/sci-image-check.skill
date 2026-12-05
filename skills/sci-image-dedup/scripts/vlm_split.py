@@ -21,6 +21,7 @@ from io_utils import (
     validate_rel_path,
     validate_safe_id,
 )
+from setup_env import _HttpsOnlyRedirectHandler
 
 DEFAULT_MODELS = {
     "openrouter": "google/gemini-2.5-pro",
@@ -135,7 +136,8 @@ def _call_openrouter(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    with opener.open(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     content = data["choices"][0]["message"]["content"]
     if isinstance(content, list):
@@ -171,7 +173,8 @@ def _call_gemini(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    with opener.open(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     parts = data["candidates"][0]["content"]["parts"]
     text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))

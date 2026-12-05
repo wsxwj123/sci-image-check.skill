@@ -16,6 +16,28 @@ def _fit_box(img, max_w: int, max_h: int):
     return cv2.resize(img, (nw, nh), interpolation=interp), s
 
 
+def _draw_dashed_line(img, pt1: Tuple[int, int], pt2: Tuple[int, int], color: Tuple[int, int, int], dash: int = 10, gap: int = 6) -> None:
+    import cv2
+    import math
+
+    x1, y1 = pt1
+    x2, y2 = pt2
+    dist = math.hypot(x2 - x1, y2 - y1)
+    if dist < 1.0:
+        return
+    step = dash + gap
+    n_seg = int(dist // step) + 1
+    dx, dy = (x2 - x1) / dist, (y2 - y1) / dist
+    for i in range(n_seg):
+        s0 = i * step
+        s1 = min(dist, s0 + dash)
+        if s0 >= dist:
+            break
+        p0 = (int(round(x1 + dx * s0)), int(round(y1 + dy * s0)))
+        p1 = (int(round(x1 + dx * s1)), int(round(y1 + dy * s1)))
+        cv2.line(img, p0, p1, color, 1, cv2.LINE_AA)
+
+
 def render_inter_evidence(
     crop_a,
     crop_b,
@@ -43,9 +65,11 @@ def render_inter_evidence(
     vb, sb = _fit_box(crop_b, half_w, top_h - 34)
 
     top_canvas = np.full((hdr_h + top_h, W_tot, 3), (20, 25, 33), dtype=np.uint8)
+    is_global_ncc = (match.get("matcher") == "clahe_grad_ncc" or match.get("verified_kind") == "global_ncc")
+    tag_suffix = " [Global Pose Guide - Non-SIFT]" if is_global_ncc else ""
     title = (
         f"Inter-Image Match: {a_uid} <-> {b_uid}  |  Score={score_pct:.1f}%  |  "
-        f"{relation} ({match.get('matcher')})"
+        f"{relation} ({match.get('matcher')}){tag_suffix}"
     )
     cv2.putText(
         top_canvas, title[:112], (16, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (230, 237, 243), 1, cv2.LINE_AA
@@ -64,21 +88,26 @@ def render_inter_evidence(
     cv2.rectangle(top_canvas, (ax0 - 1, ay0 - 1), (ax0 + va.shape[1], ay0 + va.shape[0]), (80, 90, 255), 2)
     cv2.rectangle(top_canvas, (bx0 - 1, by0 - 1), (bx0 + vb.shape[1], by0 + vb.shape[0]), (255, 200, 50), 2)
 
-    # Draw up to 45 inlier match lines
+    # Draw up to 45 correspondence lines: solid green for local SIFT/Affine inliers, orange dashed for global NCC pose guides
     pts_a = match.get("inlier_pts_a")
     pts_b = match.get("inlier_pts_b")
     work_scale_a = float(match.get("work_scale_a", 1.0))
     work_scale_b = float(match.get("work_scale_b", 1.0))
     if pts_a is not None and pts_b is not None and len(pts_a) > 0:
         step = max(1, len(pts_a) // 45)
+        line_color = (40, 165, 255) if is_global_ncc else (60, 220, 120)
+        dot_color = (40, 175, 255) if is_global_ncc else (60, 230, 120)
         for idx in range(0, len(pts_a), step):
             pxa = int(round(ax0 + (float(pts_a[idx][0]) / work_scale_a) * sa))
             pya = int(round(ay0 + (float(pts_a[idx][1]) / work_scale_a) * sa))
             pxb = int(round(bx0 + (float(pts_b[idx][0]) / work_scale_b) * sb))
             pyb = int(round(by0 + (float(pts_b[idx][1]) / work_scale_b) * sb))
-            cv2.circle(top_canvas, (pxa, pya), 3, (60, 230, 120), -1)
-            cv2.circle(top_canvas, (pxb, pyb), 3, (60, 230, 120), -1)
-            cv2.line(top_canvas, (pxa, pya), (pxb, pyb), (60, 220, 120), 1, cv2.LINE_AA)
+            cv2.circle(top_canvas, (pxa, pya), 3, dot_color, -1)
+            cv2.circle(top_canvas, (pxb, pyb), 3, dot_color, -1)
+            if is_global_ncc:
+                _draw_dashed_line(top_canvas, (pxa, pya), (pxb, pyb), line_color)
+            else:
+                cv2.line(top_canvas, (pxa, pya), (pxb, pyb), line_color, 1, cv2.LINE_AA)
 
     # Bottom panel: merged single context for same_fig, or side-by-side context for cross_fig
     if page_a is None or bbox_a is None or bbox_b is None:
