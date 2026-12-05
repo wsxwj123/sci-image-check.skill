@@ -1,0 +1,1183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>__REPORT_TITLE__</title>
+<style>
+:root {
+  --bg: #0d1117;
+  --panel: #161b22;
+  --panel-2: #1c222b;
+  --border: #30363d;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #388bfd;
+  --red: #f85149;
+  --amber: #d29922;
+  --green: #3fb950;
+  --cyan: #39c5cf;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(13, 17, 23, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 24px;
+}
+.topbar-inner {
+  max-width: 1500px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.brand h1 { margin: 0; font-size: 17px; font-weight: 700; }
+.brand .sub { font-size: 12px; color: var(--muted); }
+.tabs {
+  display: flex;
+  gap: 8px;
+  background: var(--panel);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 18px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.tab-btn:hover { color: var(--text); }
+.tab-btn.active { background: var(--accent); color: #fff; }
+.tab-pill {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.16);
+}
+.wrap {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 16px 24px 48px;
+}
+.hidden { display: none !important; }
+
+/* TAB 1: SEGMENTATION SPLIT VIEW */
+.seg-toolbar {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fig-pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.fig-pill {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fig-pill:hover { border-color: var(--accent); }
+.fig-pill.active { background: #1f6feb; border-color: #58a6ff; color: #fff; }
+.seg-opts { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12.5px; }
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--text);
+  user-select: none;
+}
+
+.split-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1024px) { .split-board { grid-template-columns: 1fr; } }
+
+.pane {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.pane-left { position: sticky; top: 70px; max-height: calc(100vh - 88px); }
+.pane-right { max-height: calc(100vh - 88px); }
+.pane-head {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pane-title { font-size: 13.5px; font-weight: 700; }
+.pane-sub { font-size: 12px; color: var(--muted); }
+.pane-body { padding: 12px; overflow-y: auto; flex: 1; }
+
+.legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); margin-bottom: 10px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+
+.fig-stage {
+  position: relative;
+  width: 100%;
+  background: #fff;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.fig-stage img { display: block; width: 100%; height: auto; }
+.fig-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.unit-box { fill: transparent; stroke-width: 4; cursor: pointer; transition: fill 0.12s, stroke-width 0.12s; }
+.unit-box.alert-high { stroke: #ff3b30 !important; stroke-width: 6; fill: rgba(255, 59, 48, 0.12); }
+.unit-box.alert-warn { stroke: #f59e0b !important; stroke-width: 6; fill: rgba(245, 158, 11, 0.12); }
+.unit-box.hover-hl { fill: rgba(56, 139, 253, 0.22) !important; stroke: #58a6ff !important; stroke-width: 8 !important; }
+.unit-box.selected {
+  fill: rgba(255, 214, 10, 0.28) !important;
+  stroke: #ffd60a !important;
+  stroke-width: 11 !important;
+  filter: drop-shadow(0 0 8px rgba(255, 214, 10, 0.9));
+}
+.unit-label-bg { fill: rgba(13, 17, 23, 0.86); }
+.unit-label-bg.selected { fill: #ffd60a; }
+.unit-label-txt { fill: #fff; font-size: 25px; font-weight: 700; font-family: sans-serif; pointer-events: none; }
+.unit-label-txt.selected { fill: #0d1117; }
+
+.ctx-box { fill: transparent; stroke-width: 3.5; opacity: 0.65; }
+.ctx-box.focus-a { stroke: #ff3b30 !important; stroke-width: 12 !important; fill: rgba(255, 59, 48, 0.26) !important; opacity: 1 !important; }
+.ctx-box.focus-b { stroke: #00e5ff !important; stroke-width: 12 !important; fill: rgba(0, 229, 255, 0.24) !important; opacity: 1 !important; }
+.ctx-box.focus-peer { stroke: #ffd60a !important; stroke-width: 8 !important; stroke-dasharray: 18 10; fill: rgba(255, 214, 10, 0.16) !important; opacity: 1 !important; }
+
+.right-filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.mini-btn {
+  background: var(--panel-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.mini-btn.active { background: #1f6feb; border-color: #58a6ff; color: #fff; }
+
+.units-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.u-card {
+  background: #0d1117;
+  border: 1.5px solid var(--border);
+  border-radius: 9px;
+  padding: 7px;
+  cursor: pointer;
+  position: relative;
+  transition: border-color 0.12s, box-shadow 0.12s, transform 0.12s;
+}
+.u-card.hover-hl { border-color: #58a6ff; box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.35); }
+.u-card.selected {
+  border-color: #ffd60a !important;
+  background: #1c1a0e;
+  box-shadow: 0 0 0 3px rgba(255, 214, 10, 0.45) !important;
+  transform: translateY(-2px);
+}
+.u-card.u-high { border-color: var(--red); }
+.u-card.u-warn { border-color: var(--amber); }
+.u-thumb-wrap {
+  width: 100%;
+  height: 112px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background-color: #21262d;
+  background-image:
+    linear-gradient(45deg, #2b313a 25%, transparent 25%),
+    linear-gradient(-45deg, #2b313a 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2b313a 75%),
+    linear-gradient(-45deg, transparent 75%, #2b313a 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+  padding: 4px;
+}
+.u-thumb-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; box-shadow: 0 0 0 1px rgba(255,255,255,0.18); }
+.u-meta { margin-top: 6px; font-size: 11.5px; display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
+.u-id { font-weight: 700; color: var(--text); }
+.u-zoom-btn {
+  background: rgba(13,17,23,0.85);
+  color: #e6edf3;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.u-zoom-btn:hover { border-color: var(--accent); color: #79c0ff; }
+.u-flag {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #fff;
+  cursor: pointer;
+  z-index: 2;
+}
+.u-flag.high { background: #dc2626; }
+.u-flag.warn { background: #d97706; }
+.u-flag.norm { background: #16a34a; }
+
+/* TAB 2: SIMILARITY PAGER */
+.control-box { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; margin-bottom: 14px; }
+.sim-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.sim-label { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.sim-now { background: #1f6feb; color: #fff; padding: 2px 11px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+.preset-group { display: flex; gap: 6px; flex-wrap: wrap; }
+.preset-btn {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.preset-btn:hover { border-color: var(--accent); }
+.preset-btn.active { background: #1f6feb; border-color: #58a6ff; color: #fff; font-weight: 600; }
+.preset-cnt { font-size: 11px; background: rgba(255,255,255,0.14); padding: 1px 6px; border-radius: 999px; }
+.slider-wrap { display: flex; align-items: center; gap: 10px; }
+.slider-wrap input[type=range] { width: 140px; accent-color: #388bfd; cursor: pointer; }
+.filter-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.btn-group { display: flex; gap: 6px; flex-wrap: wrap; }
+.flt-btn { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); padding: 5px 11px; border-radius: 7px; font-size: 12.5px; cursor: pointer; }
+.flt-btn.active { background: #238636; border-color: #3fb950; color: #fff; font-weight: 600; }
+.flt-btn.active-red { background: #991b1b; border-color: #f85149; color: #fff; font-weight: 600; }
+.right-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12.5px; }
+select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 5px 10px; font-size: 12.5px; }
+.pool-hint { margin-top: 10px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+
+.pager-bar {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pager-nav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nav-btn { background: #1f6feb; color: #fff; border: 1px solid #388bfd; border-radius: 8px; padding: 7px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.nav-btn:hover:not(:disabled) { background: #388bfd; }
+.nav-btn:disabled { background: var(--panel-2); color: var(--muted); border-color: var(--border); cursor: not-allowed; }
+.page-indicator { font-size: 14px; font-weight: 700; min-width: 112px; text-align: center; }
+.pager-strip { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.dot-btn {
+  min-width: 34px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dot-btn.v-high { border-color: rgba(248,81,73,0.7); color: #ff7b72; }
+.dot-btn.v-warn { border-color: rgba(210,153,34,0.7); color: #e3b341; }
+.dot-btn.v-norm { border-color: rgba(63,185,80,0.5); color: #7ee787; }
+.dot-btn.active { background: #1f6feb !important; border-color: #58a6ff !important; color: #fff !important; }
+.ellipsis { color: var(--muted); padding: 0 4px; font-size: 12px; }
+.jump-input {
+  width: 62px;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.card-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.score-chip { font-size: 16px; font-weight: 800; padding: 3px 12px; border-radius: 8px; min-width: 72px; text-align: center; }
+.score-hi { background: rgba(248,81,73,0.18); color: #ff7b72; border: 1px solid rgba(248,81,73,0.5); }
+.score-mid { background: rgba(210,153,34,0.18); color: #e3b341; border: 1px solid rgba(210,153,34,0.45); }
+.score-lo { background: rgba(56,139,253,0.14); color: #79c0ff; border: 1px solid rgba(56,139,253,0.4); }
+.badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.b-high { background: #7f1d1d; color: #fecaca; }
+.b-warn { background: #78350f; color: #fde68a; }
+.b-norm { background: #14532d; color: #bbf7d0; }
+.b-fp { background: #30363d; color: #c9d1d9; }
+.b-vis { background: #1e293b; color: #93c5fd; border: 1px solid #334155; }
+.pill { background: var(--panel-2); border: 1px solid var(--border); padding: 2px 8px; border-radius: 6px; font-size: 12px; color: #79c0ff; }
+.card-title { font-size: 15px; font-weight: 700; color: #fff; }
+.loc-btn { background: transparent; color: #79c0ff; border: 1px solid rgba(121,192,255,0.35); border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.loc-btn:hover { background: rgba(56,139,253,0.16); }
+.meta { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.reason { background: #0d1117; border-left: 3px solid var(--red); padding: 10px 13px; border-radius: 6px; font-size: 13px; margin-bottom: 14px; }
+.card[data-v="normal_homologous"] .reason { border-left-color: var(--green); }
+.card[data-v="false_positive"] .reason { border-left-color: var(--muted); }
+.card[data-v="needs_check"] .reason { border-left-color: var(--amber); }
+.card[data-v="visual_only"] .reason { border-left-color: var(--accent); }
+
+.ev-img { max-width: 100%; max-height: 540px; width: auto; margin: 0 auto; border-radius: 8px; cursor: zoom-in; display: block; border: 1px solid var(--border); }
+.pair-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.pair-pane { background: #0d1117; border: 1px solid var(--border); border-radius: 8px; padding: 10px; text-align: center; }
+.pair-pane .cap { font-size: 12px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+.pair-pane img { max-width: 100%; max-height: 260px; object-fit: contain; border-radius: 4px; cursor: zoom-in; background: #000; }
+
+.ctx-block { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.ctx-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.ctx-header h3 { margin: 0; font-size: 14px; }
+.ctx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.ctx-grid.single { grid-template-columns: minmax(0, 860px); justify-content: center; }
+@media (max-width: 960px) { .ctx-grid { grid-template-columns: 1fr; } }
+.ctx-card { background: #0d1117; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.ctx-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12.5px; }
+.tag-a { background: #dc2626; color: #fff; padding: 1px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
+.tag-b { background: #0891b2; color: #fff; padding: 1px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
+
+.empty-state { text-align: center; padding: 48px 20px; color: var(--muted); background: var(--panel); border: 1px dashed var(--border); border-radius: 12px; }
+
+.lightbox { position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 100; display: none; align-items: center; justify-content: center; flex-direction: column; padding: 24px; }
+.lightbox.open { display: flex; }
+.lightbox img { max-width: 94vw; max-height: 84vh; border-radius: 8px; background: #fff; }
+.lightbox-cap { margin-top: 12px; color: #e6edf3; font-size: 13px; display: flex; gap: 14px; align-items: center; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <h1 id="report-title"></h1>
+      <div class="sub" id="sub-info"></div>
+    </div>
+    <nav class="tabs">
+      <button class="tab-btn active" id="tab-seg" data-action="switch-tab" data-tab="seg">
+        大 Figure 切分对照 <span class="tab-pill" id="tab-seg-cnt">0</span>
+      </button>
+      <button class="tab-btn" id="tab-dedup" data-action="switch-tab" data-tab="dedup">
+        相似度查重比对 <span class="tab-pill" id="tab-dedup-cnt">0</span>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="view-seg">
+    <div class="seg-toolbar">
+      <div class="fig-pills" id="fig-pills"></div>
+      <div class="seg-opts">
+        <label class="toggle-label"><input type="checkbox" id="seg-show-box" checked /> 显示切分框</label>
+        <label class="toggle-label"><input type="checkbox" id="seg-show-label" checked /> 显示编号</label>
+        <label class="toggle-label"><input type="checkbox" id="seg-only-alert" /> 仅高亮涉险单元</label>
+      </div>
+    </div>
+
+    <div id="seg-empty" class="empty-state hidden">当前报告无有效大 Figure 切分数据。</div>
+    <div class="split-board" id="split-board">
+      <div class="pane pane-left">
+        <div class="pane-head">
+          <div>
+            <div class="pane-title" id="left-fig-title"></div>
+            <div class="pane-sub" id="left-fig-sub"></div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="loc-btn" data-action="step-fig" data-delta="-1">← 上一张</button>
+            <button class="loc-btn" data-action="step-fig" data-delta="1">下一张 →</button>
+            <button class="loc-btn" id="btn-open-raw">放大原图</button>
+          </div>
+        </div>
+        <div class="pane-body" id="left-pane-body">
+          <div class="legend" id="left-legend"></div>
+          <div class="fig-stage" id="left-stage"></div>
+        </div>
+      </div>
+
+      <div class="pane pane-right">
+        <div class="pane-head">
+          <div>
+            <div class="pane-title" id="right-pane-title">切分最小单元对照</div>
+            <div class="pane-sub">点击任一侧双向锁定高亮并自动居中 · 点“放大”看原图 · 点红/黄角标跳查重对子</div>
+          </div>
+        </div>
+        <div class="pane-body" id="right-pane-body">
+          <div class="right-filters" id="right-mod-filters"></div>
+          <div class="units-grid" id="right-units-grid"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-dedup" class="hidden">
+    <div class="control-box">
+      <div class="sim-row">
+        <div class="sim-label">
+          <span>相似度阈值</span>
+          <span class="sim-now" id="sim-now-badge">≥ 80%</span>
+        </div>
+        <div class="preset-group" id="preset-group"></div>
+        <div class="slider-wrap">
+          <span style="font-size:12px;color:var(--muted)">精细调节</span>
+          <input type="range" id="sim-slider" min="50" max="99" step="1" value="80" />
+          <span id="slider-val" style="font-size:12px;font-weight:700;min-width:38px">80%</span>
+        </div>
+      </div>
+
+      <div class="filter-row">
+        <div class="btn-group" id="verdict-filters"></div>
+        <div class="right-controls">
+          <label class="toggle-label">
+            <input type="checkbox" id="chk-verified" />
+            仅看几何确证 / Copy-Move
+          </label>
+          <select id="sel-scope">
+            <option value="all">全部范围</option>
+            <option value="cross_fig">仅跨 Figure</option>
+            <option value="same_fig">仅同 Figure 内部</option>
+            <option value="intra_unit">仅单图内 Copy-Move</option>
+          </select>
+          <select id="sel-sort">
+            <option value="risk">按风险等级优先</option>
+            <option value="score">按相似度降序</option>
+          </select>
+        </div>
+      </div>
+      <div class="pool-hint" id="pool-hint"></div>
+    </div>
+
+    <div class="pager-bar" id="pager-bar">
+      <div class="pager-nav">
+        <button class="nav-btn" id="btn-prev" data-action="step-pair" data-delta="-1">← 上一对</button>
+        <div class="page-indicator" id="page-indicator">0 / 0</div>
+        <button class="nav-btn" id="btn-next" data-action="step-pair" data-delta="1">下一对 →</button>
+        <span style="font-size:12px;color:var(--muted)">支持键盘 ← / → 翻页</span>
+      </div>
+      <div class="pager-strip" id="pager-strip"></div>
+    </div>
+
+    <div id="pair-stage"></div>
+  </section>
+</main>
+
+<div class="lightbox" id="lightbox">
+  <img id="lb-img" src="" alt="" />
+  <div class="lightbox-cap">
+    <span id="lb-text"></span>
+    <a id="lb-raw" href="#" target="_blank" rel="noopener" style="color:#79c0ff">新标签打开原图</a>
+    <button class="flt-btn" id="lb-close-btn">关闭 (Esc)</button>
+  </div>
+</div>
+
+<script id="report-data" type="application/json">__REPORT_JSON__</script>
+<script>
+(function () {
+  "use strict";
+
+  const DATA = JSON.parse(document.getElementById("report-data").textContent || "{}");
+  const FIGURES = Array.isArray(DATA.figures) ? DATA.figures : [];
+  const RECORDS = Array.isArray(DATA.records) ? DATA.records : [];
+  const UNIT_ALERTS = DATA.unit_alerts || {};
+  const THRESHOLDS = Array.isArray(DATA.thresholds) ? DATA.thresholds : [50, 60, 70, 80, 90, 95, 99];
+  const FIG_MAP = Object.fromEntries(FIGURES.map(f => [f.fig_id, f]));
+
+  const MOD_COLORS = {
+    fluorescence: "#39c5cf",
+    histology: "#f778ba",
+    sem: "#f0883e",
+    tem: "#e3b341",
+    western_blot: "#a371f7",
+    flow_cytometry: "#58a6ff",
+    in_vivo: "#2ea043",
+    brightfield: "#79c0ff",
+    gel: "#d2a8ff",
+    other: "#8b949e"
+  };
+
+  const VERDICT_META = {
+    high_risk: { label: "高风险 · 疑似造假/不当复用", short: "高风险", cls: "b-high", dot: "v-high" },
+    needs_check: { label: "高置信几何命中 · 建议人工复核", short: "待复核", cls: "b-warn", dot: "v-warn" },
+    normal_homologous: { label: "正常同源（单通道 / 红框放大）", short: "正常同源", cls: "b-norm", dot: "v-norm" },
+    false_positive: { label: "语义复核已排除（假阳性）", short: "假阳性", cls: "b-fp", dot: "" },
+    visual_only: { label: "仅视觉特征相似（未通过几何验证）", short: "视觉候选", cls: "b-vis", dot: "" }
+  };
+
+  const state = {
+    tab: "seg",
+    figIdx: 0,
+    rightMod: "all",
+    selectedUid: null,
+    threshold: 80,
+    verdict: "all",
+    pairIdx: 0
+  };
+
+  function escHtml(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeAttr(v) {
+    return escHtml(v);
+  }
+
+  function switchTab(t) {
+    state.tab = t;
+    document.getElementById("tab-seg").classList.toggle("active", t === "seg");
+    document.getElementById("tab-dedup").classList.toggle("active", t === "dedup");
+    document.getElementById("view-seg").classList.toggle("hidden", t !== "seg");
+    document.getElementById("view-dedup").classList.toggle("hidden", t !== "dedup");
+  }
+
+  function openLightbox(src, caption) {
+    document.getElementById("lb-img").src = src;
+    document.getElementById("lb-text").textContent = caption || "";
+    document.getElementById("lb-raw").href = src;
+    document.getElementById("lightbox").classList.add("open");
+  }
+
+  function closeLightbox() {
+    document.getElementById("lightbox").classList.remove("open");
+  }
+
+  /* ================= TAB 1: SEGMENTATION ================= */
+  function renderFigPills() {
+    const el = document.getElementById("fig-pills");
+    el.innerHTML = FIGURES.map((f, idx) => {
+      const act = idx === state.figIdx ? "active" : "";
+      const alerts = (f.units || []).filter(u => {
+        const a = UNIT_ALERTS[u.uid];
+        return a && (a.verdict === "high_risk" || a.verdict === "needs_check");
+      }).length;
+      const alertTag = alerts > 0
+        ? `<span style="background:#dc2626;color:#fff;font-size:10.5px;padding:0 6px;border-radius:999px">${alerts} 涉险</span>`
+        : "";
+      return `<button class="fig-pill ${act}" data-action="select-fig" data-idx="${idx}">${escHtml(f.fig_id)}（${f.unit_count || 0} 单元）${alertTag}</button>`;
+    }).join("");
+  }
+
+  function selectFig(idx) {
+    if (!FIGURES.length) return;
+    state.figIdx = (idx + FIGURES.length) % FIGURES.length;
+    state.rightMod = "all";
+    state.selectedUid = null;
+    renderFigPills();
+    renderCurrentFigure();
+  }
+
+  function renderCurrentFigure() {
+    if (!FIGURES.length) {
+      document.getElementById("split-board").classList.add("hidden");
+      document.getElementById("seg-empty").classList.remove("hidden");
+      return;
+    }
+    const fig = FIGURES[state.figIdx];
+    const units = fig.units || [];
+    document.getElementById("left-fig-title").textContent = fig.title || fig.fig_id;
+    document.getElementById("left-fig-sub").textContent =
+      `分辨率 ${fig.width} × ${fig.height} px · 共切出 ${units.length} 个最小单元 · 点击任一侧双向锁定高亮`;
+    const openRawBtn = document.getElementById("btn-open-raw");
+    openRawBtn.dataset.action = "lightbox";
+    openRawBtn.dataset.src = fig.image_rel;
+    openRawBtn.dataset.cap = `${fig.title || fig.fig_id}（原始整页图）`;
+
+    const mods = [...new Set(units.map(u => u.modality))];
+    document.getElementById("left-legend").innerHTML =
+      mods.map(m => `<span><i class="dot" style="background:${MOD_COLORS[m] || "#8b949e"}"></i>${escHtml(m)}</span>`).join("") +
+      `<span><i class="dot" style="background:#ffd60a"></i>当前选中</span><span><i class="dot" style="background:#ff3b30"></i>高风险</span><span><i class="dot" style="background:#f59e0b"></i>待复核</span>`;
+
+    const rectsHtml = units.map(u => {
+      const [x1, y1, x2, y2] = u.bbox;
+      const alert = UNIT_ALERTS[u.uid];
+      const col = MOD_COLORS[u.modality] || "#8b949e";
+      const alertCls = alert && alert.verdict === "high_risk" ? "alert-high" : (alert && alert.verdict === "needs_check" ? "alert-warn" : "");
+      const hasAlert = alert && (alert.verdict === "high_risk" || alert.verdict === "needs_check") ? "1" : "0";
+      const lw = 70, lh = 32;
+      return `
+        <g class="seg-box-g" data-uid="${safeAttr(u.uid)}" data-alert="${hasAlert}">
+          <rect class="unit-box ${alertCls}" data-svg-uid="${safeAttr(u.uid)}" data-action="select-unit" data-side="left" data-uid="${safeAttr(u.uid)}"
+                x="${x1}" y="${y1}" width="${Math.max(1, x2 - x1)}" height="${Math.max(1, y2 - y1)}" stroke="${col}">
+            <title>${escHtml(u.uid)} | ${escHtml(u.modality)} | ${u.width}×${u.height}px</title>
+          </rect>
+          <g class="seg-lbl-g">
+            <rect class="unit-label-bg" data-svglbg-uid="${safeAttr(u.uid)}" x="${x1}" y="${Math.max(0, y1)}" width="${lw}" height="${lh}" rx="4"></rect>
+            <text class="unit-label-txt" data-svgltxt-uid="${safeAttr(u.uid)}" x="${x1 + 7}" y="${Math.max(23, y1 + 24)}">${escHtml(u.short_id)}</text>
+          </g>
+        </g>
+      `;
+    }).join("");
+
+    document.getElementById("left-stage").innerHTML = `
+      <img src="${safeAttr(fig.web_rel || fig.image_rel)}" alt="${safeAttr(fig.fig_id)}" />
+      <svg class="fig-svg" viewBox="0 0 ${fig.width} ${fig.height}" preserveAspectRatio="none">${rectsHtml}</svg>
+    `;
+
+    document.getElementById("right-pane-title").textContent = `${fig.fig_id} 切分小图对照（${units.length} 张）`;
+    document.getElementById("right-mod-filters").innerHTML =
+      `<button class="mini-btn ${state.rightMod === "all" ? "active" : ""}" data-action="set-right-mod" data-mod="all">全部 (${units.length})</button>` +
+      mods.map(m => {
+        const c = units.filter(u => u.modality === m).length;
+        return `<button class="mini-btn ${state.rightMod === m ? "active" : ""}" data-action="set-right-mod" data-mod="${safeAttr(m)}">${escHtml(m)} (${c})</button>`;
+      }).join("");
+
+    renderRightUnits();
+    applySegDisplay();
+    if (state.selectedUid) applySelectedVisual(state.selectedUid);
+  }
+
+  function renderRightUnits() {
+    const fig = FIGURES[state.figIdx];
+    const units = (fig.units || []).filter(u => state.rightMod === "all" || u.modality === state.rightMod);
+    const grid = document.getElementById("right-units-grid");
+    if (!units.length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">该 Figure 下暂无切分单元。</div>`;
+      return;
+    }
+    grid.innerHTML = units.map(u => {
+      const alert = UNIT_ALERTS[u.uid];
+      const uCls = alert && alert.verdict === "high_risk" ? "u-high" : (alert && alert.verdict === "needs_check" ? "u-warn" : "");
+      let flagHtml = "";
+      if (alert && alert.verdict === "high_risk") {
+        flagHtml = `<span class="u-flag high" data-action="jump-card" data-rec="${safeAttr(alert.record_id)}">高风险</span>`;
+      } else if (alert && alert.verdict === "needs_check") {
+        flagHtml = `<span class="u-flag warn" data-action="jump-card" data-rec="${safeAttr(alert.record_id)}">待复核</span>`;
+      } else if (alert && alert.verdict === "normal_homologous") {
+        flagHtml = `<span class="u-flag norm" data-action="jump-card" data-rec="${safeAttr(alert.record_id)}">同源</span>`;
+      }
+      const extra = alert ? ` · ${(VERDICT_META[alert.verdict] || {}).short || ""}` : "";
+      const cap = `${u.uid}（${u.modality} · ${u.width}×${u.height}px${extra}）`;
+      return `
+        <div class="u-card ${uCls}" data-ucard-uid="${safeAttr(u.uid)}" data-action="select-unit" data-side="right" data-uid="${safeAttr(u.uid)}" data-dbl-src="${safeAttr(u.crop_rel)}" data-dbl-cap="${safeAttr(cap)}">
+          ${flagHtml}
+          <div class="u-thumb-wrap"><img src="${safeAttr(u.crop_rel)}" loading="lazy" alt="${safeAttr(u.uid)}" /></div>
+          <div class="u-meta">
+            <span class="u-id">${escHtml(u.short_id)}</span>
+            <button class="u-zoom-btn" data-action="lightbox" data-src="${safeAttr(u.crop_rel)}" data-cap="${safeAttr(cap)}">放大</button>
+          </div>
+          <div class="u-meta">
+            <span style="color:${MOD_COLORS[u.modality] || "#8b949e"}">${escHtml(u.modality)}</span>
+            <span>${u.width}×${u.height}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function applySegDisplay() {
+    const showBox = document.getElementById("seg-show-box").checked;
+    const showLbl = document.getElementById("seg-show-label").checked;
+    const onlyAlert = document.getElementById("seg-only-alert").checked;
+    document.querySelectorAll(".seg-box-g").forEach(g => {
+      const isAlert = g.dataset.alert === "1";
+      const isSel = g.dataset.uid === state.selectedUid;
+      g.style.display = (isSel || (showBox && (!onlyAlert || isAlert))) ? "" : "none";
+    });
+    document.querySelectorAll(".seg-lbl-g").forEach(l => {
+      l.style.display = showLbl ? "" : "none";
+    });
+  }
+
+  function findByAttr(attr, val) {
+    const nodes = document.querySelectorAll(`[${attr}]`);
+    for (const n of nodes) {
+      if (n.getAttribute(attr) === val) return n;
+    }
+    return null;
+  }
+
+  function hoverUnit(uid, on) {
+    const b = findByAttr("data-svg-uid", uid);
+    const c = findByAttr("data-ucard-uid", uid);
+    if (b) b.classList.toggle("hover-hl", on);
+    if (c) c.classList.toggle("hover-hl", on);
+  }
+
+  function applySelectedVisual(uid) {
+    document.querySelectorAll(".selected").forEach(e => e.classList.remove("selected"));
+    if (!uid) return;
+    findByAttr("data-svg-uid", uid)?.classList.add("selected");
+    findByAttr("data-svglbg-uid", uid)?.classList.add("selected");
+    findByAttr("data-svgltxt-uid", uid)?.classList.add("selected");
+    findByAttr("data-ucard-uid", uid)?.classList.add("selected");
+  }
+
+  function selectUnit(uid, side) {
+    state.selectedUid = uid;
+    applySelectedVisual(uid);
+    applySegDisplay();
+
+    if (side === "left" || side === "both") {
+      const card = findByAttr("data-ucard-uid", uid);
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (side === "right" || side === "both") {
+      const fig = FIGURES[state.figIdx];
+      const u = (fig.units || []).find(x => x.uid === uid);
+      const pane = document.getElementById("left-pane-body");
+      const stage = document.getElementById("left-stage");
+      if (u && pane && stage && fig.height > 0) {
+        const cyRatio = ((u.bbox[1] + u.bbox[3]) / 2) / fig.height;
+        const targetY = stage.offsetTop + cyRatio * stage.clientHeight - pane.clientHeight / 2;
+        pane.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
+      }
+    }
+  }
+
+  /* ================= TAB 2: SIMILARITY PAGER ================= */
+  function renderPresets() {
+    document.getElementById("preset-group").innerHTML = THRESHOLDS.map(t => {
+      const cnt = RECORDS.filter(r => r.score_pct >= t).length;
+      const act = state.threshold === t ? "active" : "";
+      return `<button class="preset-btn ${act}" data-action="set-thr" data-thr="${t}">≥ ${t}% <span class="preset-cnt">${cnt}</span></button>`;
+    }).join("");
+  }
+
+  function setThreshold(val) {
+    state.threshold = Math.max(50, Math.min(99, Number(val) || 80));
+    state.pairIdx = 0;
+    document.getElementById("sim-slider").value = state.threshold;
+    document.getElementById("slider-val").textContent = `${state.threshold}%`;
+    document.getElementById("sim-now-badge").textContent = `≥ ${state.threshold}%`;
+    renderPresets();
+    renderDedup();
+  }
+
+  function getBaseRecords() {
+    const onlyVer = document.getElementById("chk-verified").checked;
+    const scope = document.getElementById("sel-scope").value;
+    return RECORDS.filter(r => {
+      if (r.score_pct < state.threshold) return false;
+      if (onlyVer && !r.verified) return false;
+      if (scope !== "all" && r.scope !== scope) return false;
+      return true;
+    });
+  }
+
+  function getFilteredRecords() {
+    const base = getBaseRecords();
+    const list = state.verdict === "all" ? base : base.filter(r => r.verdict === state.verdict);
+    const sortBy = document.getElementById("sel-sort").value;
+    const order = { high_risk: 0, needs_check: 1, normal_homologous: 2, false_positive: 3, visual_only: 4 };
+    return [...list].sort((a, b) => {
+      if (sortBy === "score") return b.score_pct - a.score_pct;
+      const d = (order[a.verdict] ?? 9) - (order[b.verdict] ?? 9);
+      return d !== 0 ? d : b.score_pct - a.score_pct;
+    });
+  }
+
+  function renderVerdictButtons(base) {
+    const counts = { all: base.length, high_risk: 0, needs_check: 0, normal_homologous: 0, false_positive: 0, visual_only: 0 };
+    base.forEach(r => { counts[r.verdict] = (counts[r.verdict] || 0) + 1; });
+    const defs = [
+      ["all", "全部"],
+      ["high_risk", "高风险造假"],
+      ["needs_check", "待人工复核"],
+      ["normal_homologous", "正常同源"],
+      ["false_positive", "已排除假阳性"],
+      ["visual_only", "仅视觉相似候选"]
+    ];
+    document.getElementById("verdict-filters").innerHTML = defs.map(([k, lbl]) => {
+      const isAct = state.verdict === k;
+      const actCls = isAct ? (k === "high_risk" ? "active-red" : "active") : "";
+      return `<button class="flt-btn ${actCls}" data-action="set-verdict" data-verdict="${k}">${lbl} (${counts[k] || 0})</button>`;
+    }).join("");
+  }
+
+  function buildWindowedPager(list) {
+    const total = list.length;
+    const cur = state.pairIdx;
+    const indices = new Set([0, total - 1]);
+    for (let i = Math.max(0, cur - 3); i <= Math.min(total - 1, cur + 3); i++) indices.add(i);
+    const sorted = [...indices].sort((a, b) => a - b);
+    let html = "";
+    let prev = -1;
+    for (const idx of sorted) {
+      if (prev !== -1 && idx - prev > 1) {
+        html += `<span class="ellipsis">...</span>`;
+      }
+      const item = list[idx];
+      const vm = VERDICT_META[item.verdict] || VERDICT_META.visual_only;
+      const act = idx === cur ? "active" : "";
+      html += `<button class="dot-btn ${vm.dot} ${act}" data-action="go-pair" data-idx="${idx}" title="#${idx + 1} ${safeAttr(item.a_uid)} ↔ ${safeAttr(item.b_uid)} (${item.score_pct}%)">${idx + 1}</button>`;
+      prev = idx;
+    }
+    if (total > 12) {
+      html += `<input type="number" class="jump-input" id="pair-jump-input" min="1" max="${total}" value="${cur + 1}" title="输入页码回车跳转" />`;
+    }
+    return html;
+  }
+
+  function buildContextFigureSvg(figId, primaryUid, primaryRole, peerUid) {
+    const fig = FIG_MAP[figId];
+    if (!fig) return "";
+    const rects = (fig.units || []).map(u => {
+      const [x1, y1, x2, y2] = u.bbox;
+      const col = MOD_COLORS[u.modality] || "#8b949e";
+      let cls = "ctx-box";
+      let label = null;
+      if (u.uid === primaryUid) {
+        cls += primaryRole === "A" ? " focus-a" : " focus-b";
+        label = `${primaryRole} · ${u.short_id}`;
+      } else if (peerUid && u.uid === peerUid) {
+        cls += " focus-peer";
+        label = `${primaryRole === "A" ? "B" : "A"} · ${u.short_id}`;
+      }
+      const badgeColor = primaryRole === "A" ? "#dc2626" : "#0891b2";
+      const lblHtml = label ? `
+        <rect x="${x1}" y="${Math.max(0, y1 - 36)}" width="142" height="36" rx="6" fill="${u.uid === primaryUid ? badgeColor : "#d97706"}"></rect>
+        <text x="${x1 + 10}" y="${Math.max(26, y1 - 10)}" fill="#fff" font-size="24" font-weight="800" font-family="sans-serif">${escHtml(label)}</text>
+      ` : "";
+      return `
+        <rect class="${cls}" x="${x1}" y="${y1}" width="${Math.max(1, x2 - x1)}" height="${Math.max(1, y2 - y1)}" stroke="${col}">
+          <title>${escHtml(u.uid)} (${escHtml(u.modality)})</title>
+        </rect>
+        ${lblHtml}
+      `;
+    }).join("");
+
+    return `
+      <div class="fig-stage">
+        <img src="${safeAttr(fig.web_rel || fig.image_rel)}" alt="${safeAttr(fig.fig_id)}" />
+        <svg class="fig-svg" viewBox="0 0 ${fig.width} ${fig.height}" preserveAspectRatio="none">${rects}</svg>
+      </div>
+    `;
+  }
+
+  function renderDedup() {
+    const base = getBaseRecords();
+    renderVerdictButtons(base);
+    const list = getFilteredRecords();
+
+    const fullMap = DATA.total_pairs_above || {};
+    const nearest = [...THRESHOLDS].reverse().find(t => t <= state.threshold) || 50;
+    const fullCnt = fullMap[String(state.threshold)] != null ? fullMap[String(state.threshold)] : `≤ ${fullMap[String(nearest)] ?? 0}`;
+    document.getElementById("pool-hint").innerHTML = `
+      <span>当前筛选 <b>${list.length}</b> 条（几何/Copy-Move 确证 <b>${list.filter(r => r.verified).length}</b> 条 · 视觉候选 <b>${list.filter(r => !r.verified).length}</b> 条）</span>
+      <span>全库 ${(DATA.total_pairs_checked || 0).toLocaleString()} 对中 ≥ ${state.threshold}% 原始总对数：<b>${escHtml(fullCnt)}</b></span>
+    `;
+
+    if (state.pairIdx >= list.length) state.pairIdx = Math.max(0, list.length - 1);
+
+    const stage = document.getElementById("pair-stage");
+    const prevBtn = document.getElementById("btn-prev");
+    const nextBtn = document.getElementById("btn-next");
+    const ind = document.getElementById("page-indicator");
+    const strip = document.getElementById("pager-strip");
+
+    if (!list.length) {
+      ind.textContent = "0 / 0";
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      strip.innerHTML = "";
+      stage.innerHTML = `<div class="empty-state">当前阈值（≥ ${state.threshold}%）与筛选条件下无匹配对。可降低相似度阈值或切换筛选条件查看。</div>`;
+      return;
+    }
+
+    ind.textContent = `第 ${state.pairIdx + 1} / ${list.length} 对`;
+    prevBtn.disabled = state.pairIdx <= 0;
+    nextBtn.disabled = state.pairIdx >= list.length - 1;
+    strip.innerHTML = buildWindowedPager(list);
+
+    const r = list[state.pairIdx];
+    const vm = VERDICT_META[r.verdict] || VERDICT_META.visual_only;
+    const scCls = r.score_pct >= 90 ? "score-hi" : (r.score_pct >= 75 ? "score-mid" : "score-lo");
+    const kindLabel = r.kind === "copymove" ? "图内 Copy-Move" : (r.verified ? "图间几何确证" : "视觉特征候选");
+    const title = r.kind === "copymove"
+      ? `单图局部复制 · ${r.a_uid} (${r.modality})`
+      : `${r.scope === "cross_fig" ? "跨 Figure" : "同 Figure"} · ${r.a_uid} ↔ ${r.b_uid}`;
+
+    const metaLine = r.kind === "copymove"
+      ? `方法=${r.method} · 簇内点=${r.cluster} · 面积=${r.area} px² · 局部块 NCC=${(r.patch_ncc * 100).toFixed(1)}%`
+      : (r.verified
+        ? `关系=${r.relation} · 算法=${r.matcher} · 几何内点=${r.inliers}（内点率 ${(r.inlier_ratio * 100).toFixed(1)}%）· 缩放=${r.scale}× · 旋转=${r.angle}° · 拉伸比=${r.anisotropy} · DINOv2=${(r.dino_sim * 100).toFixed(1)}%`
+        : `模态=${r.modality} · DINOv2 特征相似度=${(r.dino_sim * 100).toFixed(1)}% · 几何内点=0（未通过局部几何验证）`);
+
+    const mediaHtml = r.evidence_rel
+      ? `<img class="ev-img" src="${safeAttr(r.evidence_rel)}" data-action="lightbox" data-src="${safeAttr(r.evidence_rel)}" data-cap="${safeAttr(title + " · 相似度 " + r.score_pct + "%")}" />`
+      : `<div class="pair-grid">
+           <div class="pair-pane">
+             <div class="cap"><span><span class="tag-a">A</span> ${escHtml(r.a_uid)}</span><button class="loc-btn" data-action="locate-unit" data-fig="${safeAttr(r.a_fig)}" data-uid="${safeAttr(r.a_uid)}">去切分对照</button></div>
+             <img src="${safeAttr(r.a_crop)}" data-action="lightbox" data-src="${safeAttr(r.a_crop)}" data-cap="${safeAttr(r.a_uid)}" />
+           </div>
+           <div class="pair-pane">
+             <div class="cap"><span><span class="tag-b">B</span> ${escHtml(r.b_uid)}</span><button class="loc-btn" data-action="locate-unit" data-fig="${safeAttr(r.b_fig)}" data-uid="${safeAttr(r.b_uid)}">去切分对照</button></div>
+             <img src="${safeAttr(r.b_crop)}" data-action="lightbox" data-src="${safeAttr(r.b_crop)}" data-cap="${safeAttr(r.b_uid)}" />
+           </div>
+         </div>`;
+
+    let ctxSectionHtml = "";
+    if (r.kind === "copymove") {
+      const fA = FIG_MAP[r.a_fig];
+      if (fA) {
+        ctxSectionHtml = `
+          <div class="ctx-block">
+            <div class="ctx-header">
+              <h3>所在大 Figure 整图切分与定位（红框高亮当前 Copy-Move 单元）</h3>
+              <button class="loc-btn" data-action="locate-unit" data-fig="${safeAttr(r.a_fig)}" data-uid="${safeAttr(r.a_uid)}">在「切分对照」中查看该单元</button>
+            </div>
+            <div class="ctx-grid single">
+              <div class="ctx-card">
+                <div class="ctx-card-head">
+                  <span><span class="tag-a">涉险单元</span> ${escHtml(fA.title || fA.fig_id)} · <b>${escHtml(r.a_uid)}</b></span>
+                  <button class="loc-btn" data-action="lightbox" data-src="${safeAttr(fA.image_rel)}" data-cap="${safeAttr(fA.title || fA.fig_id)}">放大原图</button>
+                </div>
+                ${buildContextFigureSvg(r.a_fig, r.a_uid, "A", null)}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    } else {
+      const fA = FIG_MAP[r.a_fig];
+      const fB = FIG_MAP[r.b_fig];
+      const sameFig = r.a_fig === r.b_fig;
+      if (fA && fB) {
+        ctxSectionHtml = `
+          <div class="ctx-block">
+            <div class="ctx-header">
+              <h3>所在大 Figure 整图切分与高亮定位（含全部切分框 · 实框高亮本对小图 A / B）</h3>
+              <span style="font-size:12px;color:var(--muted)">${sameFig ? "同属一张大 Figure：左右互以实框/虚框标出 A、B 位置" : "跨 Figure 匹配：左图红框高亮 A，右图青框高亮 B"}</span>
+            </div>
+            <div class="ctx-grid">
+              <div class="ctx-card">
+                <div class="ctx-card-head">
+                  <span><span class="tag-a">小图 A</span> ${escHtml(fA.fig_id)} · <b>${escHtml(r.a_uid)}</b></span>
+                  <div style="display:flex;gap:6px">
+                    <button class="loc-btn" data-action="locate-unit" data-fig="${safeAttr(r.a_fig)}" data-uid="${safeAttr(r.a_uid)}">去切分对照</button>
+                    <button class="loc-btn" data-action="lightbox" data-src="${safeAttr(fA.image_rel)}" data-cap="${safeAttr(fA.title || fA.fig_id)}">放大原图</button>
+                  </div>
+                </div>
+                ${buildContextFigureSvg(r.a_fig, r.a_uid, "A", sameFig ? r.b_uid : null)}
+              </div>
+              <div class="ctx-card">
+                <div class="ctx-card-head">
+                  <span><span class="tag-b">小图 B</span> ${escHtml(fB.fig_id)} · <b>${escHtml(r.b_uid)}</b></span>
+                  <div style="display:flex;gap:6px">
+                    <button class="loc-btn" data-action="locate-unit" data-fig="${safeAttr(r.b_fig)}" data-uid="${safeAttr(r.b_uid)}">去切分对照</button>
+                    <button class="loc-btn" data-action="lightbox" data-src="${safeAttr(fB.image_rel)}" data-cap="${safeAttr(fB.title || fB.fig_id)}">放大原图</button>
+                  </div>
+                </div>
+                ${buildContextFigureSvg(r.b_fig, r.b_uid, "B", sameFig ? r.a_uid : null)}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    stage.innerHTML = `
+      <article class="card" data-v="${safeAttr(r.verdict)}">
+        <div class="card-head">
+          <div class="card-left">
+            <span class="score-chip ${scCls}">${Number(r.score_pct).toFixed(1)}%</span>
+            <span class="badge ${vm.cls}">${escHtml(vm.label)}</span>
+            <span class="pill">${escHtml(kindLabel)}</span>
+            <span class="card-title">#${state.pairIdx + 1} · ${escHtml(title)}</span>
+          </div>
+        </div>
+        <div class="meta">${escHtml(metaLine)}</div>
+        <div class="reason"><b>判定说明：</b>${escHtml(r.reason)}</div>
+        ${mediaHtml}
+        ${ctxSectionHtml}
+      </article>
+    `;
+  }
+
+  function locateUnit(figId, uid) {
+    const idx = FIGURES.findIndex(f => f.fig_id === figId);
+    switchTab("seg");
+    if (idx >= 0) {
+      state.figIdx = idx;
+      state.rightMod = "all";
+      renderFigPills();
+      renderCurrentFigure();
+    }
+    setTimeout(() => selectUnit(uid, "both"), 50);
+  }
+
+  function jumpToCard(recordId) {
+    switchTab("dedup");
+    const rec = RECORDS.find(r => r.id === recordId);
+    if (rec && rec.score_pct < state.threshold) {
+      state.threshold = Math.max(50, Math.floor(rec.score_pct));
+      document.getElementById("sim-slider").value = state.threshold;
+      document.getElementById("slider-val").textContent = `${state.threshold}%`;
+      document.getElementById("sim-now-badge").textContent = `≥ ${state.threshold}%`;
+      renderPresets();
+    }
+    if (state.verdict !== "all" && rec && state.verdict !== rec.verdict) {
+      state.verdict = "all";
+    }
+    const list = getFilteredRecords();
+    const foundIdx = list.findIndex(x => x.id === recordId);
+    state.pairIdx = foundIdx >= 0 ? foundIdx : 0;
+    renderDedup();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  /* ================= DELEGATED EVENT LISTENERS ================= */
+  document.addEventListener("click", (e) => {
+    const target = e.target.closest("[data-action]");
+    if (!target) {
+      if (e.target.id === "lightbox") closeLightbox();
+      return;
+    }
+    const action = target.dataset.action;
+    if (action === "switch-tab") {
+      switchTab(target.dataset.tab);
+    } else if (action === "select-fig") {
+      selectFig(Number(target.dataset.idx));
+    } else if (action === "step-fig") {
+      selectFig(state.figIdx + Number(target.dataset.delta));
+    } else if (action === "set-right-mod") {
+      state.rightMod = target.dataset.mod;
+      renderCurrentFigure();
+    } else if (action === "select-unit") {
+      selectUnit(target.dataset.uid, target.dataset.side || "both");
+    } else if (action === "lightbox") {
+      e.stopPropagation();
+      openLightbox(target.dataset.src, target.dataset.cap);
+    } else if (action === "jump-card") {
+      e.stopPropagation();
+      jumpToCard(target.dataset.rec);
+    } else if (action === "locate-unit") {
+      locateUnit(target.dataset.fig, target.dataset.uid);
+    } else if (action === "set-thr") {
+      setThreshold(Number(target.dataset.thr));
+    } else if (action === "set-verdict") {
+      state.verdict = target.dataset.verdict;
+      state.pairIdx = 0;
+      renderDedup();
+    } else if (action === "step-pair") {
+      const list = getFilteredRecords();
+      const nxt = state.pairIdx + Number(target.dataset.delta);
+      if (nxt >= 0 && nxt < list.length) {
+        state.pairIdx = nxt;
+        renderDedup();
+      }
+    } else if (action === "go-pair") {
+      state.pairIdx = Number(target.dataset.idx);
+      renderDedup();
+    }
+  });
+
+  document.addEventListener("dblclick", (e) => {
+    const card = e.target.closest(".u-card[data-dbl-src]");
+    if (card) openLightbox(card.dataset.dblSrc, card.dataset.dblCap);
+  });
+
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest("[data-svg-uid], [data-ucard-uid]");
+    if (el) hoverUnit(el.getAttribute("data-svg-uid") || el.getAttribute("data-ucard-uid"), true);
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    const el = e.target.closest("[data-svg-uid], [data-ucard-uid]");
+    if (el) hoverUnit(el.getAttribute("data-svg-uid") || el.getAttribute("data-ucard-uid"), false);
+  });
+
+  document.getElementById("seg-show-box").addEventListener("change", applySegDisplay);
+  document.getElementById("seg-show-label").addEventListener("change", applySegDisplay);
+  document.getElementById("seg-only-alert").addEventListener("change", applySegDisplay);
+  document.getElementById("sim-slider").addEventListener("input", (e) => setThreshold(Number(e.target.value)));
+  document.getElementById("chk-verified").addEventListener("change", () => { state.pairIdx = 0; renderDedup(); });
+  document.getElementById("sel-scope").addEventListener("change", () => { state.pairIdx = 0; renderDedup(); });
+  document.getElementById("sel-sort").addEventListener("change", () => { state.pairIdx = 0; renderDedup(); });
+  document.getElementById("lb-close-btn").addEventListener("click", closeLightbox);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target && e.target.id === "pair-jump-input" && e.key === "Enter") {
+      const list = getFilteredRecords();
+      const v = Math.max(1, Math.min(list.length, Number(e.target.value) || 1));
+      state.pairIdx = v - 1;
+      renderDedup();
+      return;
+    }
+    const lbOpen = document.getElementById("lightbox").classList.contains("open");
+    if (e.key === "Escape" && lbOpen) {
+      closeLightbox();
+      return;
+    }
+    if (lbOpen) return;
+    if (state.tab === "dedup") {
+      const list = getFilteredRecords();
+      if (e.key === "ArrowLeft" && state.pairIdx > 0) {
+        e.preventDefault();
+        state.pairIdx -= 1;
+        renderDedup();
+      } else if (e.key === "ArrowRight" && state.pairIdx < list.length - 1) {
+        e.preventDefault();
+        state.pairIdx += 1;
+        renderDedup();
+      }
+    }
+  });
+
+  // Init
+  document.getElementById("report-title").textContent = DATA.title || "SCI 学术图像切分对照与查重报告";
+  document.getElementById("sub-info").textContent =
+    `共 ${FIGURES.length} 张大 Figure · 切出 ${DATA.total_units || 0} 个最小单元 · 穷举 ${(DATA.total_pairs_checked || 0).toLocaleString()} 对`;
+  document.getElementById("tab-seg-cnt").textContent = `${FIGURES.length} 图 / ${DATA.total_units || 0} 单元`;
+  const hiWarn = RECORDS.filter(r => r.verdict === "high_risk" || r.verdict === "needs_check").length;
+  document.getElementById("tab-dedup-cnt").textContent = `${hiWarn} 项涉险`;
+
+  renderFigPills();
+  renderCurrentFigure();
+  renderPresets();
+  renderDedup();
+})();
+</script>
+</body>
+</html>
