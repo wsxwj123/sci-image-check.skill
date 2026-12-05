@@ -911,8 +911,12 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
     const nearest = [...THRESHOLDS].reverse().find(t => t <= state.threshold) || 50;
     const fullCnt = fullMap[String(state.threshold)] != null ? fullMap[String(state.threshold)] : `≤ ${fullMap[String(nearest)] ?? 0}`;
     const cmCount = RECORDS.filter(r => r.kind === "copymove" && r.score_pct >= state.threshold).length;
+    const isNccRec = (r) => r.kind === "inter_ncc" || r.verified_kind === "global_ncc" || r.matcher === "clahe_grad_ncc";
+    const strictVerCnt = list.filter(r => r.verified && !isNccRec(r)).length;
+    const nccCnt = list.filter(r => isNccRec(r)).length;
+    const visCnt = list.length - strictVerCnt - nccCnt;
     document.getElementById("pool-hint").innerHTML = `
-      <span>当前筛选 <b>${list.length}</b> 条（几何/Copy-Move 确证 <b>${list.filter(r => r.verified).length}</b> 条 · 视觉候选 <b>${list.filter(r => !r.verified).length}</b> 条）</span>
+      <span>当前筛选 <b>${list.length}</b> 条（几何/Copy-Move 确证 <b>${strictVerCnt}</b> 条 · 全局姿态 NCC <b>${nccCnt}</b> 条 · 视觉候选 <b>${visCnt}</b> 条）</span>
       <span>全库 ${(DATA.total_pairs_checked || 0).toLocaleString()} 图间对中 ≥ ${state.threshold}%：<b>${escHtml(fullCnt)}</b> 对${cmCount > 0 ? ` + Copy-Move <b>${cmCount}</b> 处` : ""}</span>
     `;
 
@@ -941,21 +945,21 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
     const r = list[state.pairIdx];
     const vm = VERDICT_META[r.verdict] || VERDICT_META.visual_only;
     const scCls = r.score_pct >= 90 ? "score-hi" : (r.score_pct >= 75 ? "score-mid" : "score-lo");
-    const isGlobalNcc = r.verified_kind === "global_ncc" || r.matcher === "clahe_grad_ncc";
+    const isGlobalNcc = isNccRec(r);
     const kindLabel = r.kind === "copymove"
       ? "图内 Copy-Move"
-      : (r.verified ? (isGlobalNcc ? "全局姿态对照（非 SIFT）" : "图间几何确证") : "视觉特征候选");
+      : (isGlobalNcc ? "全局姿态对照（非 SIFT）" : (r.verified ? "图间几何确证" : "视觉特征候选"));
     const title = r.kind === "copymove"
       ? `单图局部复制 · ${r.a_uid} (${r.modality})`
       : `${r.scope === "cross_fig" ? "跨 Figure" : "同 Figure"} · ${r.a_uid} ↔ ${r.b_uid}`;
 
     const metaLine = r.kind === "copymove"
       ? `方法=${r.method} · 簇内点=${r.cluster} · 面积=${r.area} px² · 局部块 NCC=${(r.patch_ncc * 100).toFixed(1)}%`
-      : (r.verified
-        ? (isGlobalNcc
-          ? `关系=${r.relation} · 算法=${r.matcher} · 全局姿态对照（橙色虚线 · 非局部 SIFT 内点）· 梯度 NCC=${(r.inlier_ratio * 100).toFixed(1)}% · 旋转=${r.angle}° · DINOv2=${(r.dino_sim * 100).toFixed(1)}%`
-          : `关系=${r.relation} · 算法=${r.matcher} · 几何内点=${r.inliers}（内点率 ${(r.inlier_ratio * 100).toFixed(1)}%）· 缩放=${r.scale}× · 旋转=${r.angle}° · 拉伸比=${r.anisotropy} · DINOv2=${(r.dino_sim * 100).toFixed(1)}%`)
-        : `模态=${r.modality} · DINOv2 特征相似度=${(r.dino_sim * 100).toFixed(1)}% · 几何内点=0（未通过局部几何验证）`);
+      : (isGlobalNcc
+        ? `关系=${r.relation} · 算法=${r.matcher} · 全局姿态对照（橙色虚线 · 非局部 SIFT 内点）· 梯度 NCC=${(r.inlier_ratio * 100).toFixed(1)}% · 旋转=${r.angle}° · DINOv2=${(r.dino_sim * 100).toFixed(1)}%`
+        : (r.verified
+          ? `关系=${r.relation} · 算法=${r.matcher} · 几何内点=${r.inliers}（内点率 ${(r.inlier_ratio * 100).toFixed(1)}%）· 缩放=${r.scale}× · 旋转=${r.angle}° · 拉伸比=${r.anisotropy} · DINOv2=${(r.dino_sim * 100).toFixed(1)}%`
+          : `模态=${r.modality} · DINOv2 特征相似度=${(r.dino_sim * 100).toFixed(1)}% · 几何内点=0（未通过局部几何验证）`));
 
     const mediaHtml = r.evidence_rel
       ? `<img class="ev-img" src="${safeAttr(r.evidence_rel)}" data-action="lightbox" data-src="${safeAttr(r.evidence_rel)}" data-cap="${safeAttr(title + " · 相似度 " + r.score_pct + "%")}" />`

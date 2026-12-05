@@ -128,16 +128,8 @@ def _dedup_nested_boxes(
             return False
         sa = max(1, (sb[2] - sb[0]) * (sb[3] - sb[1]))
         ba = max(1, (bb[2] - bb[0]) * (bb[3] - bb[1]))
-        if (sa / float(ba)) >= 0.25:
-            return True
-        tol = max(10, int(0.06 * min(bb[2] - bb[0], bb[3] - bb[1])))
-        flush_sides = sum([
-            abs(sb[0] - bb[0]) <= tol,
-            abs(sb[1] - bb[1]) <= tol,
-            abs(sb[2] - bb[2]) <= tol,
-            abs(sb[3] - bb[3]) <= tol,
-        ])
-        return flush_sides >= 2
+        # Preserve small (<25% area) same-panel insets even when placed flush at main-image corners
+        return (sa / float(ba)) >= 0.25
 
     kept: List[Dict[str, Any]] = []
     skipped = 0
@@ -954,17 +946,18 @@ def _snap_figure_boxes(bgr, raw_items: List[Dict[str, Any]]) -> List[Dict[str, A
         if same_row:
             med_top = int(round(float(np.median([b[1] for b in same_row]))))
             med_bot = int(round(float(np.median([b[3] for b in same_row]))))
-            if "top" not in zero_gap_sets[i] and abs(med_top - ay1) <= 20:
+            # Only expand outward to align with peers; never shrink white_sparse free edges inward
+            if "top" not in zero_gap_sets[i] and 0 < (ay1 - med_top) <= 20:
                 boxes[i][1] = med_top
-            if "bottom" not in zero_gap_sets[i] and abs(med_bot - ay2) <= 20:
+            if "bottom" not in zero_gap_sets[i] and 0 < (med_bot - ay2) <= 20:
                 boxes[i][3] = med_bot
         same_col = [boxes[j] for j in range(n) if j != i and _overlap_1d(ax1, ax2, boxes[j][0], boxes[j][2]) >= 0.60]
         if same_col:
             med_l = int(round(float(np.median([b[0] for b in same_col]))))
             med_r = int(round(float(np.median([b[2] for b in same_col]))))
-            if "left" not in zero_gap_sets[i] and abs(med_l - ax1) <= 20:
+            if "left" not in zero_gap_sets[i] and 0 < (ax1 - med_l) <= 20:
                 boxes[i][0] = med_l
-            if "right" not in zero_gap_sets[i] and abs(med_r - ax2) <= 20:
+            if "right" not in zero_gap_sets[i] and 0 < (med_r - ax2) <= 20:
                 boxes[i][2] = med_r
 
     # Final clamping & outer text stripping (ONLY for unlocked boxes)

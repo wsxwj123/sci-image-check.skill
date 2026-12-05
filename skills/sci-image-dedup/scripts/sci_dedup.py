@@ -78,7 +78,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_snp.add_argument("--min-side", type=int, default=15, help="最小单元边长像素 (>=1)")
 
     # 7. dedup
-    p_ded = sub.add_parser("dedup", help="纯离线三路图间查重 + 双路图内 Copy-Move 检测")
+    p_ded = sub.add_parser("dedup", help="本地缓存优先三路图间查重 + 双路图内 Copy-Move 检测")
     p_ded.add_argument("--units", required=True, help="units.json 路径")
     p_ded.add_argument("--out-dir", required=True, help="输出目录")
     p_ded.add_argument("--dino-thr", type=float, default=0.50, help="视觉候选统计最低阈值 [0, 1]")

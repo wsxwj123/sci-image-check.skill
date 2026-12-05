@@ -115,16 +115,19 @@ def _pad_box(box: List[int], w: int, h: int, pad: int = 8) -> List[int]:
 
 def _find_uncovered_content_boxes(
     bgr, covered_boxes: List[List[int]], min_area_ratio: float = 0.03
-) -> List[List[int]]:
-    """Locate non-blank content regions outside EMBO panel boxes to prevent silent missed sub-images."""
+) -> Tuple[List[List[int]], float]:
+    """Locate non-blank content regions outside EMBO panel boxes and compute true uncovered foreground ratio."""
     import cv2
     import numpy as np
 
     h, w = bgr.shape[:2]
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    fg = (gray < 235).astype(np.uint8)
+    fg_all = (gray < 235).astype(np.uint8)
+    total_fg = int(fg_all.sum())
+    fg = fg_all.copy()
     for x1, y1, x2, y2 in covered_boxes:
         fg[max(0, y1) : min(h, y2), max(0, x1) : min(w, x2)] = 0
+    uncovered_fg_ratio = round(float(fg.sum()) / float(max(1, total_fg)), 3) if total_fg > 0 else 0.0
 
     # Dilate moderately to merge nearby sub-figures / plots in the uncovered area into coarse panels
     k = max(15, min(45, int(min(h, w) * 0.02)))
@@ -142,7 +145,7 @@ def _find_uncovered_content_boxes(
         if float(roi_fg.mean()) < 0.08:
             continue
         extras.append([x, y, x + bw, y + bh])
-    return extras
+    return extras, uncovered_fg_ratio
 
 
 def run_panelize(
@@ -255,7 +258,7 @@ def run_panelize(
 
             merged = _merge_overlapping_boxes(raw_boxes, merge_iou=merge_iou)
             cov_ratio = _union_coverage_ratio(merged, w, h) if merged else 0.0
-            uncovered_ratio = round(max(0.0, 1.0 - cov_ratio), 3)
+            uncovered_ratio = 0.0
             supplemented_count = 0
             if not merged:
                 fallback_reason = "no_detection"
@@ -264,12 +267,16 @@ def run_panelize(
                 fallback_reason = "low_coverage"
                 panel_boxes = [[0, 0, w, h]]
             else:
-                if cov_ratio < min_coverage:
-                    extras = _find_uncovered_content_boxes(bgr, merged)
-                    if extras:
-                        supplemented_count = len(extras)
-                        merged = merged + extras
-                        fallback_reason = "supplemented_uncovered"
+                # Always inspect uncovered non-blank regions regardless of coverage threshold (catches e.g. 1 missed cell in 3x3)
+                extras, uncovered_ratio = _find_uncovered_content_boxes(bgr, merged)
+                if extras:
+                    supplemented_count = len(extras)
+                    merged = merged + extras
+                    fallback_reason = "supplemented_uncovered"
+                    import sys
+                    sys.stderr.write(
+                        f"[warn] {fig_id}: 检测到框外未覆盖非空白区域（前景占比 {uncovered_ratio:.1%}），已自动补充 {supplemented_count} 个 Panel\n"
+                    )
                 panel_boxes = [_pad_box(b, w, h, pad=8) for b in _sort_reading_order(merged)]
 
         panel_entries: List[Dict[str, Any]] = []

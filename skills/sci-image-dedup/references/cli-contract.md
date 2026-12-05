@@ -51,7 +51,7 @@ EMBO 固化安全校验值：
    ```bash
    sci_dedup.py snap-crop --panels panels.json --boxes raw_boxes.json --out-dir DIR [--skip-charts true|false] [--nms-iou 0.65] [--min-side 15]
    ```
-7. **`dedup`**（硬性纯离线 `HF_HUB_OFFLINE=1`，三路图间精排 + 双路 Copy-Move）
+7. **`dedup`**（本地缓存优先 `HF_HUB_OFFLINE=1`，三路图间精排 + 双路 Copy-Move）
    ```bash
    sci_dedup.py dedup --units units.json --out-dir DIR [--dino-thr 0.50] [--top-k 15] [--min-inliers 12] [--max-visual-candidates 500] [--mask-corners true|false] [--enable-copymove true|false]
    ```

@@ -208,11 +208,11 @@ def run_report(
         records.append(
             {
                 "id": rec_id,
-                "kind": "inter_verified",
+                "kind": "inter_ncc" if verified_kind == "global_ncc" else "inter_verified",
                 "verified_kind": verified_kind,
                 "scope": str(h.get("scope") or ("same_fig" if h.get("same_fig") else "cross_fig")),
                 "verdict": verdict,
-                "verified": True,
+                "verified": verified_kind != "global_ncc",
                 "score_pct": float(h.get("score_pct", 0.0)),
                 "dino_sim": float(h.get("dino_sim", 0.0)),
                 "a_uid": a_uid,

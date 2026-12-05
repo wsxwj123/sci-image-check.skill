@@ -58,22 +58,32 @@ def render_inter_evidence(
 
     W_tot = 1080
     top_h = 340
-    hdr_h = 38
+    is_global_ncc = (match.get("matcher") == "clahe_grad_ncc" or match.get("verified_kind") == "global_ncc")
+    hdr_h = 56 if is_global_ncc else 38
     half_w = (W_tot - 48) // 2
 
     va, sa = _fit_box(crop_a, half_w, top_h - 34)
     vb, sb = _fit_box(crop_b, half_w, top_h - 34)
 
     top_canvas = np.full((hdr_h + top_h, W_tot, 3), (20, 25, 33), dtype=np.uint8)
-    is_global_ncc = (match.get("matcher") == "clahe_grad_ncc" or match.get("verified_kind") == "global_ncc")
-    tag_suffix = " [Global Pose Guide - Non-SIFT]" if is_global_ncc else ""
     title = (
         f"Inter-Image Match: {a_uid} <-> {b_uid}  |  Score={score_pct:.1f}%  |  "
-        f"{relation} ({match.get('matcher')}){tag_suffix}"
+        f"{relation} ({match.get('matcher')})"
     )
     cv2.putText(
-        top_canvas, title[:112], (16, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (230, 237, 243), 1, cv2.LINE_AA
+        top_canvas, title[:112], (16, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (230, 237, 243), 1, cv2.LINE_AA
     )
+    if is_global_ncc:
+        cv2.putText(
+            top_canvas,
+            "[Global Pose Guide - Non-SIFT: Orange Dashed Lines Indicate Pose Mapping Only, Verify Local Bands]",
+            (16, 46),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (40, 175, 255),
+            1,
+            cv2.LINE_AA,
+        )
 
     ax0 = 16 + (half_w - va.shape[1]) // 2
     ay0 = hdr_h + 24 + (top_h - 34 - va.shape[0]) // 2

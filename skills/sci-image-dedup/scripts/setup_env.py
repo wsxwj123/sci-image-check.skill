@@ -49,7 +49,14 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise ExitError(
                 f"拒绝非 HTTPS 重定向目标: {mask_url_credentials(newurl)}", code=3
             )
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and urlsplit(newurl).netloc.lower() != urlsplit(req.full_url).netloc.lower():
+            sensitive = {"authorization", "x-goog-api-key"}
+            for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
+                for k in list(hdr_dict.keys()):
+                    if k.lower() in sensitive:
+                        hdr_dict.pop(k, None)
+        return new_req
 
 
 def skill_root_dir() -> Path:

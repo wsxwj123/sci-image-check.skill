@@ -82,7 +82,7 @@ def _encode_dinov2_streaming(crop_paths: List[Path], batch_size: int = 32):
         model = timm.create_model(DINOV2_MODEL_ID, pretrained=True, num_classes=0)
     except Exception as exc:
         raise ExitError(
-            f"纯离线加载 DINOv2-small 失败: {exc}。请先运行 setup --only dinov2 完成缓存。",
+            f"加载本地 DINOv2-small 缓存失败: {exc}。请先运行 setup --only dinov2 完成缓存。",
             code=2,
         ) from exc
 
