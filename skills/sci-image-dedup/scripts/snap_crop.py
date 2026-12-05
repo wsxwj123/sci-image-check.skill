@@ -461,15 +461,18 @@ def _discover_cv_white_gutter_blocks(gray, min_side: int = 28) -> List[List[int]
 
         best_split = None
         best_score = -1.0
+        min_strip = 6
         for rs, re_ in h_runs:
-            if rs >= min_side and (bh - re_) >= min_side:
-                sc = float(re_ - rs)
+            top_h, bot_h = rs, bh - re_
+            if max(top_h, bot_h) >= min_side and min(top_h, bot_h) >= min_strip:
+                sc = float(re_ - rs) + (1000.0 if min(top_h, bot_h) >= min_side else 0.0)
                 if sc > best_score:
                     best_score = sc
                     best_split = ("h", rs, re_)
         for cs, ce in v_runs:
-            if cs >= min_side and (bw - ce) >= min_side:
-                sc = float(ce - cs)
+            left_w, right_w = cs, bw - ce
+            if max(left_w, right_w) >= min_side and min(left_w, right_w) >= min_strip:
+                sc = float(ce - cs) + (1000.0 if min(left_w, right_w) >= min_side else 0.0)
                 if sc > best_score:
                     best_score = sc
                     best_split = ("v", cs, ce)
@@ -508,6 +511,70 @@ def _discover_cv_white_gutter_blocks(gray, min_side: int = 28) -> List[List[int]
             continue
         valid.append([int(x1), int(y1), int(x2), int(y2)])
     return valid
+
+
+def _strip_outer_text_bands(gray, box: List[int]) -> List[int]:
+    """Strip isolated external caption/label text bands separated by a clean white gutter."""
+    import numpy as np
+
+    x1, y1, x2, y2 = [int(v) for v in box]
+    for _ in range(3):
+        changed = False
+        bw, bh = x2 - x1, y2 - y1
+        if bw < 40 or bh < 40:
+            break
+        sub = gray[y1:y2, x1:x2]
+
+        # Top & Bottom outer text bands (within outer 24% thickness, separated by >=2px white gutter)
+        row_white = np.mean(sub > 238, axis=1) >= 0.97
+        h_runs = _find_white_gutter_runs(row_white, min_gap=2)
+        if h_runs:
+            # Top band
+            rs0, re0 = h_runs[0]
+            if re0 <= int(bh * 0.26) and (bh - re0) >= int(bh * 0.62):
+                band = sub[:rs0, :]
+                body = sub[re0:, :]
+                if band.size > 0 and float(np.mean(band > 238)) > 0.62 and float(np.mean(body < 238)) > 0.20:
+                    y1 = y1 + re0
+                    changed = True
+            # Bottom band
+            if not changed:
+                rs1, re1 = h_runs[-1]
+                if (bh - rs1) <= int(bh * 0.26) and rs1 >= int(bh * 0.62):
+                    band = sub[re1:, :]
+                    body = sub[:rs1, :]
+                    if band.size > 0 and float(np.mean(band > 238)) > 0.62 and float(np.mean(body < 238)) > 0.20:
+                        y2 = y1 + rs1
+                        changed = True
+
+        # Left & Right outer text bands
+        if not changed:
+            col_white = np.mean(sub > 238, axis=0) >= 0.97
+            v_runs = _find_white_gutter_runs(col_white, min_gap=2)
+            if v_runs:
+                cs0, ce0 = v_runs[0]
+                if ce0 <= int(bw * 0.26) and (bw - ce0) >= int(bw * 0.62):
+                    band = sub[:, :cs0]
+                    body = sub[:, ce0:]
+                    if band.size > 0 and float(np.mean(band > 238)) > 0.62 and float(np.mean(body < 238)) > 0.20:
+                        x1 = x1 + ce0
+                        changed = True
+                if not changed:
+                    cs1, ce1 = v_runs[-1]
+                    if (bw - cs1) <= int(bw * 0.26) and cs1 >= int(bw * 0.62):
+                        band = sub[:, ce1:]
+                        body = sub[:, :cs1]
+                        if band.size > 0 and float(np.mean(band > 238)) > 0.62 and float(np.mean(body < 238)) > 0.20:
+                            x2 = x1 + cs1
+                            changed = True
+
+        if not changed:
+            break
+        tight = _tighten_white_roi(gray, x1, y1, x2, y2, white_thr=238)
+        if tight is not None and (tight[2] - tight[0]) >= 24 and (tight[3] - tight[1]) >= 24:
+            x1, y1, x2, y2 = tight
+
+    return [x1, y1, x2, y2]
 
 
 def _anchor_boxes_to_cv_blocks(
@@ -761,6 +828,8 @@ def _snap_figure_boxes(
         y1 = max(0, min(H - 1, int(boxes[i][1])))
         x2 = max(x1 + 1, min(W, int(boxes[i][2])))
         y2 = max(y1 + 1, min(H, int(boxes[i][3])))
+        if not black_locked[i] and not white_protected[i]:
+            x1, y1, x2, y2 = _strip_outer_text_bands(gray, [x1, y1, x2, y2])
         out.append(
             {
                 **item,
