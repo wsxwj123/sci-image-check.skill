@@ -65,23 +65,24 @@ description: SCI 学术论文图片查重与篡改检测全流程技能（Window
 > 2. **强制独立子代理 1 对 1 隔离（支持子代理的平台）**：对每一个 `<OUT>/panels/<panel_id>.png`，必须派发一个**全新的独立只读视觉子代理**（如 Claude Code 的 `Agent`/`Task`、Antigravity 的 `invoke_subagent`、Codex/OpenCode subagent），**严格 1 个子代理只读 1 张 Panel 图**、仅返回该 Panel 的 JSON 框数组（每轮可并行派发 4–6 个子代理提速，互不污染视觉上下文）；若平台不支持独立子代理，改用路径 B 的 `vlm-split`（每次独立无状态 HTTP 请求）。
 > 3. **严禁自写 OpenCV 连通域/阈值脚本替代视觉看图**：连通域会把紧邻的“1 大 Merge + 下方并排 2 小 Live/Dead”及中间文字白缝粘连成一个复合大块，引发大量误报并漏检单子图造假。每个单通道图与 Merge 图必须分别独立成框。
 
-按运行环境二选一产出 `<OUT>/raw_boxes.json`：
-- **路径 A（默认推荐 · 跨任意多模态 Agent，强制 1 Panel = 1 独立子代理）**：
+按运行环境**三选一**（路径 A / B / C 为并列方案，任选一条产出 `<OUT>/raw_boxes.json` 即可，不串行叠加）：
+- **路径 A（默认通用 · 跨任意多模态 Agent，无需额外小模型，强制 1 Panel = 1 独立子代理）**：
   1. 主会话先阅读 [references/panel-split-prompt.md](references/panel-split-prompt.md)；
   2. 对 `panels.json` 中的每个 Panel，分批并行（每批 4–6 个）派发独立只读子代理，每个子代理只接收 **1 张** `<OUT>/panels/<panel_id>.png` 的路径与提示词规范，返回该 Panel 的 `{"panel_id": ..., "fig_id": ..., "boxes": [...]}`；
   3. 全部子代理返回后，主会话直接汇总写出 `<OUT>/raw_boxes.json`（`coord_space = "panel_norm_1000"`）。
 - **路径 B（无内置视觉能力 / 独立命令行批处理）**：
-  > **隐私提示**：`vlm-split` 会将 Panel 图片上传至第三方视觉 API 服务商（OpenRouter / Gemini）。未发表或涉密论文请优先使用路径 A，或经用户明确同意后再调用，且仅通过环境变量 `OPENROUTER_API_KEY` / `GEMINI_API_KEY` 传参。
+  > **隐私提示**：`vlm-split` 会将 Panel 图片上传至第三方视觉 API 服务商（OpenRouter / Gemini）。未发表或涉密论文请优先使用路径 A 或路径 C，或经用户明确同意后再调用，且仅通过环境变量 `OPENROUTER_API_KEY` / `GEMINI_API_KEY` 传参。
   ```bash
   <PY> "<SKILL_DIR>/scripts/sci_dedup.py" vlm-split --panels "<OUT>/panels.json" --out "<OUT>/raw_boxes.json" --provider openrouter
   ```
-
-- **路径 C（可选本地小模型初切 + 预览图复核纠偏 · 速度最快）**：
-  当本机已有专用子图切分小模型权重（如 `subpanel_yolo11m_v1.pt`）时，可先一键初切并生成带编号红框的整图复核预览：
+- **路径 C（可选本地专用小模型初切 + 预览图复核纠偏 · 速度最快，可跳过 2.1 `panelize`）**：
+  下载专用最小实验单元检测权重 `subpanel_yolo11m_v1.pt`（38.7 MB，SHA-256 `8b926c99c4627800997afed69b26ea5836298abc6f2a06d7d2b05e512977af36`）：
+  `https://github.com/wsxwj123/sci-image-check.skill/releases/download/v1.1.0-subpanel-model/subpanel_yolo11m_v1.pt`
   ```bash
   <PY> "<SKILL_DIR>/scripts/sci_dedup.py" yolo-propose \
     --manifest "<OUT>/manifest.json" \
     --model "<MODEL_PT_PATH>" \
+    --sha256 "8b926c99c4627800997afed69b26ea5836298abc6f2a06d7d2b05e512977af36" \
     --out-dir "<OUT>"
   ```
   - 0.3 秒/图产出 `<OUT>/proposals/<fig_id>_preview.jpg`（每框标 `#1, #2, ...`）、`<OUT>/panels.json` 与 `<OUT>/raw_boxes.json`（`coord_space = "figure_px"`）；

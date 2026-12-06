@@ -36,6 +36,7 @@ skills/sci-image-dedup/
     ├── extract.py                   # PDF / SVG / 多帧 TIFF / 图片池子解包
     ├── panelize.py                  # EMBO YOLOv10x Panel 检测与低覆盖回退
     ├── vlm_split.py                 # 可选外部 OpenRouter / Gemini API 后端
+    ├── yolo_propose.py              # 可选本地专用小模型初切与编号复核预览图生成
     ├── snap_crop.py                 # 白缝 + 零缝三级像素锁边
     ├── dedup.py                     # 纯离线查重编排器
     ├── dedup_matchers.py            # 三路图间精排算法
@@ -78,6 +79,20 @@ pip install opencv-python numpy pillow torch timm ultralytics PyMuPDF
 python skills/sci-image-dedup/scripts/sci_dedup.py doctor
 # 若提示缺少小模型，经确认后执行一次安装（自动校验 SHA-256）：
 python skills/sci-image-dedup/scripts/sci_dedup.py setup --only all
+```
+
+### 5. 可选：下载专用子图切分小模型（加速路径 C）
+如需开启 `yolo-propose` 本地 0.3 秒/图初切 + 编号红框预览复核，可从本仓库 Releases 下载专用权重（38.7 MB）：
+- **Release 页面**：https://github.com/wsxwj123/sci-image-check.skill/releases/tag/v1.1.0-subpanel-model
+- **模型直链**：https://github.com/wsxwj123/sci-image-check.skill/releases/download/v1.1.0-subpanel-model/subpanel_yolo11m_v1.pt
+- **SHA-256**：`8b926c99c4627800997afed69b26ea5836298abc6f2a06d7d2b05e512977af36`
+
+```bash
+python skills/sci-image-dedup/scripts/sci_dedup.py yolo-propose \
+  --manifest ./out/manifest.json \
+  --model ./subpanel_yolo11m_v1.pt \
+  --sha256 8b926c99c4627800997afed69b26ea5836298abc6f2a06d7d2b05e512977af36 \
+  --out-dir ./out
 ```
 
 安装完成后，在任意支持 Agent Skills 的工具中直接说“帮我查一下这篇 PDF / 这几张论文图片有没有重复或造假”，即可自动触发全流程并交付离线 `report.html`。
