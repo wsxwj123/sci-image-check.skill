@@ -68,6 +68,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_vlm.add_argument("--max-retries", type=int, default=2, help="可重试错误最大重试次数 (>=0)")
     p_vlm.add_argument("--dry-run", action="store_true", help="不联网不验 Key，输出调用计划")
 
+    # 5b. yolo-propose (optional local sub-panel YOLO fast proposal + numbered review preview)
+    p_yp = sub.add_parser(
+        "yolo-propose",
+        help="可选本地专用小模型初切：快速产出带编号红框预览图与 raw_boxes.json，供多模态大模型一眼复核纠偏",
+    )
+    p_yp.add_argument("--manifest", required=True, help="extract 产出的 manifest.json")
+    p_yp.add_argument("--model", required=True, help="本地子图检测 YOLO 权重路径（如 subpanel_yolo11m_v1.pt）")
+    p_yp.add_argument("--out-dir", required=True, help="输出工作目录（与 extract 共用）")
+    p_yp.add_argument("--sha256", default=None, help="可选：权重 SHA-256 校验值")
+    p_yp.add_argument("--conf", type=float, default=0.25, help="置信度阈值 (0, 1]（默认 0.25）")
+    p_yp.add_argument("--imgsz", type=int, default=1024, help="推理尺寸（默认 1024）")
+    p_yp.add_argument("--nms-iou", type=float, default=0.65, help="去重 NMS IoU 阈值 [0, 1]")
+    p_yp.add_argument("--min-side", type=int, default=18, help="最小单元边长像素（>=8）")
+
     # 6. snap-crop
     p_snp = sub.add_parser("snap-crop", help="白缝 + 零缝三级像素锁边并裁出最小实验单元")
     p_snp.add_argument("--panels", required=True, help="panels.json 路径")
@@ -184,6 +198,25 @@ def main(argv: Optional[List[str]] = None) -> int:
             else:
                 tot_b = sum(len(p["boxes"]) for p in res["panels"])
                 print(f"vlm-split 完成：{len(res['panels'])} 个 Panel 共识别 {tot_b} 个粗框 -> {args.out}")
+            return 0
+
+        if cmd == "yolo-propose":
+            from yolo_propose import run_yolo_propose
+
+            res = run_yolo_propose(
+                manifest_path=args.manifest,
+                model_path=args.model,
+                out_dir=args.out_dir,
+                expected_sha256=args.sha256,
+                conf=args.conf,
+                imgsz=args.imgsz,
+                nms_iou=args.nms_iou,
+                min_side=args.min_side,
+            )
+            print(
+                f"yolo-propose 完成：{res['figure_count']} 张 Figure 共初切 {res['total_boxes']} 框 → "
+                f"{res['raw_boxes_json']}（复核预览图: {len(res['previews'])} 张位于 proposals/）"
+            )
             return 0
 
         if cmd == "snap-crop":

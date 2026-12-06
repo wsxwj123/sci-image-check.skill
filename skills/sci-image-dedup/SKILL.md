@@ -76,6 +76,17 @@ description: SCI 学术论文图片查重与篡改检测全流程技能（Window
   <PY> "<SKILL_DIR>/scripts/sci_dedup.py" vlm-split --panels "<OUT>/panels.json" --out "<OUT>/raw_boxes.json" --provider openrouter
   ```
 
+- **路径 C（可选本地小模型初切 + 预览图复核纠偏 · 速度最快）**：
+  当本机已有专用子图切分小模型权重（如 `subpanel_yolo11m_v1.pt`）时，可先一键初切并生成带编号红框的整图复核预览：
+  ```bash
+  <PY> "<SKILL_DIR>/scripts/sci_dedup.py" yolo-propose \
+    --manifest "<OUT>/manifest.json" \
+    --model "<MODEL_PT_PATH>" \
+    --out-dir "<OUT>"
+  ```
+  - 0.3 秒/图产出 `<OUT>/proposals/<fig_id>_preview.jpg`（每框标 `#1, #2, ...`）、`<OUT>/panels.json` 与 `<OUT>/raw_boxes.json`（`coord_space = "figure_px"`）；
+  - 多模态 Agent 仅需按 **1 图 = 1 独立只读子代理** 快速审阅 `proposals/<fig_id>_preview.jpg`：若全图无漏切/无多切/无吃字，直接进入 **2.3 `snap-crop`**；若发现个别漏切、残余统计图或含标签误框，只修正 `<OUT>/raw_boxes.json` 中对应编号的框即可，省去从零手绘全部子图框的开销。
+
 #### 2.3 白缝 + 零缝三级像素锁边并裁切最小单元
 ```bash
 <PY> "<SKILL_DIR>/scripts/sci_dedup.py" snap-crop --panels "<OUT>/panels.json" --boxes "<OUT>/raw_boxes.json" --out-dir "<OUT>"
